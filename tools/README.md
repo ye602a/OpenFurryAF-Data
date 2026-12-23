@@ -45,16 +45,19 @@ YOLO 等无分组结果中，如果一只眼同时落在多个头框的候选范
 | `1` | 切换人工标注，包括当前编辑框与归属连线 |
 | `2–9` | 按传入顺序切换各对照层。上例中 `2` 控制模型 A，`3` 控制模型 B，`4` 控制质检提示 |
 | `Q / W / E`、`V` | 画全身主体（含头）、兽头、兽眼，或选择、移动和缩放标注框。先画眼也能补头关联 |
-| `Tab`、`T / O / B / S` | 切换选中兽眼的父头，或标记残头、遮挡、微糊、远小 |
+| `Tab` | 选中兽眼切换父头。选中兽头（Head）可切全身主体或设为独立兽头，子眼跟随归属 |
+| `T / O / B / S` | 标记残头、遮挡、微糊、远小 |
 | `M` | 开关路人打码。退出工具会清空未应用的区域。应用后仅更新脱敏副本，服务退出前可单独撤销上次打码 |
 | `N` | 打开难负例弹窗。此时 `1–9、0` 只选类别，选中后清空本图标注框、保存并跳到下一张。`Esc` 取消 |
 | `Enter`、`X` | 通过并跳到下一张，或退回废片并跳到下一张 |
-| `Ctrl+S`、`Ctrl+Z` | 保存本图、撤销标注操作。采纳模型框会替换本图标注并转为待审，可撤销 |
-| `R`、`?` | 复位视图、查看完整快捷键。滚轮缩放，空格拖动或中键平移 |
+| `Ctrl+S`、`Ctrl+Z` | 保存本图、撤销标注或隐私确认。采纳模型框会替换本图标注并转为待审，可撤销 |
+| `R`、`?` | 复位视图、查看完整快捷键。滚轮缩放 50% 至 1000%，空格拖动或中键平移 |
 
 ## 审核、打包与合池
 
-- 导入预标默认进入 `draft_auto`，用 `lint --strict-reviewed` 检查待审项。点击“打包提交”在清单同级生成本地 `.tar` 包，含 `images/`、`labeled_manifest.jsonl` 和 `SHA256SUMS`，不会上传。默认打包、切分、审计和导出会排除 `rejected`，返回 `excluded_rejected_count`，并阻断剩余的 `draft_auto`。
-- L2 图片须人工检查清晰路人正脸。未打码默认提示复核，无需打码时可以保留 `privacy_scrubbed: false`。`lint` 和 `export` 可用 `--strict-l2-scrubbed`，打包接口可传 `strict_l2_scrubbed: true` 要求所有 L2 记录均已打码。
-- `split-dedup` 可用 `--images-dir` 提取轻量指纹，或用 `--embeddings-npz` 读取外部特征。两者都省略时沿用已有集群，若无集群则仅按场次和精确哈希处理。评测锁定文件采用 UTF-8，每行一个场次。
+- 导入预标默认进入 `draft_auto`，带标入库时未匹配到预标的正样本也会进入待审。用 `lint --strict-reviewed` 检查待审项。点击“打包提交”在清单同级生成本地 `.tar` 包，含 `images/`、`labeled_manifest.jsonl` 和 `SHA256SUMS`，不会上传。默认打包、切分、审计和导出会排除 `rejected`，返回 `excluded_rejected_count`，并阻断剩余的 `draft_auto`。
+- 工作台打包成功后会提示未审核图片数量。打包接口传 `require_approved: true` 可要求包内图片全部审核通过。
+- L2 图片须人工检查清晰路人正脸。无需打码时点“确认无清晰路人”（`privacy_status=no_bystander`），再点撤回（`unchecked`）。应用打码后为 `scrubbed`，撤销打码会恢复原复核状态。`lint` 和 `export` 可用 `--strict-l2-scrubbed`，打包接口可传 `strict_l2_scrubbed: true` 要求所有 L2 记录完成隐私复核。
+- `split-dedup` 可用 `--images-dir` 提取轻量指纹，或用 `--embeddings-npz` 读取外部特征。两者都省略时沿用已有集群，若无集群则仅按场次和精确哈希处理。评测锁定文件采用 UTF-8，每行一个场次。默认 `--crowd-cluster-threshold 5`，含至少 5 个匿名集群的合照不参与跨场次合并，仍按场次切分并报告合照集群重叠。设为 `0` 恢复全部集群隔离。
+- `export --class-profile head_eye` 遇到仅标 Body 的正样本默认报错。YOLO 和 COCO 都可加 `--skip-empty-profile-positives` 跳过这些图片，保留难负例。
 - `audit` 默认在违规时先写指定报告再返回 15。仅观察时可用 `--no-fail-on-violation`，此时违规仍返回 `ok: false`，进程退出码为 0。
