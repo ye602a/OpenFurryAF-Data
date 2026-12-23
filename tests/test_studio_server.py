@@ -1394,6 +1394,17 @@ function checkFamily(boxes){
   canvas.onpointermove({button:2, pointerId:3, clientX:240, clientY:225, preventDefault(){}});
   canvas.onpointerup({button:2, pointerId:3, clientX:240, clientY:225, preventDefault(){}});
   check.deepEqual(pan, [panBefore[0]+40, panBefore[1]+25]);
+  // In select mode, left-dragging empty space pans; clicking empty space deselects.
+  selected = anns()[0].ann_id;
+  const panSel0 = [...pan];
+  canvas.onpointerdown({button:0, pointerId:4, clientX:20, clientY:20, preventDefault(){}});
+  canvas.onpointermove({button:0, pointerId:4, clientX:55, clientY:38, preventDefault(){}});
+  canvas.onpointerup({button:0, pointerId:4, clientX:55, clientY:38, preventDefault(){}});
+  check.deepEqual(pan, [panSel0[0]+35, panSel0[1]+18]);
+  check.equal(selected, anns()[0].ann_id);
+  canvas.onpointerdown({button:0, pointerId:5, clientX:20, clientY:20, preventDefault(){}});
+  canvas.onpointerup({button:0, pointerId:5, clientX:20, clientY:20, preventDefault(){}});
+  check.equal(selected, null);
 """)
 
 
