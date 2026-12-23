@@ -958,7 +958,7 @@ function renderInspector() {
   const privacy = block("路人隐私打码（有路人时才需开启）");
   const mask = keyed("M",tool==="mask"?"关闭路人打码":"开启路人打码",() => setTool("mask"),"outline",tool==="mask");
   mask.title = "退出打码工具会清空本图未应用的打码框";
-  const tier = l2(rec) ? "L2 公开场景" : rec.consent_tier==="L1_dual_consent" ? "L1 双授权" : "授权未知";
+  const tier = l2(rec) ? "L2 公开场景" : rec.consent_tier==="L1_dual_consent" ? "L1 合作授权" : "授权未知";
   privacy.append(line(mask,rec.privacy_scrubbed ? node("span","已打码脱敏 ✓","badge approved") : node("small",tier)));
   if (l2(rec) && !rec.privacy_scrubbed) {
     const confirmed = rec.privacy_status==="no_bystander";

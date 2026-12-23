@@ -1,6 +1,6 @@
 # OpenFurryAF-Data 项目进度与路线图
 
-> **更新日期**：2026-12-23 · **当前基线**：公开仓库已上线（`https://github.com/ye602a/OpenFurryAF-Data`），已合并首笔社区共建 PR #1（`@fanhuahrg`），Ubuntu + Windows 双平台 CI 全绿，已在本地加固多主体与大合照边界，准备进入 **50 张探路 → 380 张首期试点（Phase 1）**。
+> **更新日期**：2026-12-24 · **当前基线**：已正式发布 **`v0.1.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.1.0`），已合并 PR #1（`@fanhuahrg`）与 PR #2（多主体边界加固 + FPW UIKIT 暗房液态玻璃 HUD），Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
 
 ---
 
@@ -10,7 +10,7 @@
 - [x] [docs/FAQ_for_fursuiters.md](docs/FAQ_for_fursuiters.md)：给毛主与兽圈朋友的 60 秒大白话说明（直面“是否喂 AI 画图 / 认圈名 / 撤回权”质疑）
 - [x] [docs/00_charter_and_roles.md](docs/00_charter_and_roles.md)：共建章程、四条红线与四类角色异步分工
 - [x] [docs/01_annotation_sop.md](docs/01_annotation_sop.md)：跨品牌 `Body(含头) / Head / Eye` 标注规范与 10 大类困难负样本 SOP
-- [x] [docs/02_consent_and_privacy.md](docs/02_consent_and_privacy.md)：毛主授权明白纸、L1/L2/L3 准入红线与 `2048px` 训练级脱敏约定
+- [x] [docs/02_consent_and_privacy.md](docs/02_consent_and_privacy.md)：毛主与摄影师授权明白纸（明确合作创作存量路径 + 四不原则 + 随时无条件撤回）、L1/L2/L3 准入红线与 `2048px` 训练级脱敏约定
 - [x] [docs/03_eval_and_ratio_protocol.md](docs/03_eval_and_ratio_protocol.md)：统一评测口径（`PhotoW` / `Zero-FP` / 双边门禁）与双口径桶配比审计规范
 - [x] [docs/04_pilot_playbook.md](docs/04_pilot_playbook.md)：380 张漫展/运动首期试点执行手册
 - [x] [docs/05_storage_and_training_governance.md](docs/05_storage_and_training_governance.md)：三层存储隔离、分级训练治理与外部辅助插件 SPI 口径
@@ -30,27 +30,27 @@
 - [x] `export`：原子暂存提交导出 `YOLO`（`full` / `head_eye` + 权重表）与 `COCO`，生成确定性 `release_manifest.sha256`
 
 ### 4. 全中文离线标注与审核工作台（`ofaf studio`）
-- [x] 零外链 CDN、零 `innerHTML`、暗房红黑视觉风格
-- [x] 双向自动父子归属 +「整理父子归属」按钮、`全身主体（含头）` 提醒、L2 路人打码（`M` / `Esc`）或确认无清晰路人、大圆角风格/场景卡片、`N` 键 10 类难负例选卡
+- [x] 零外链 CDN、零 `innerHTML`、FPW UIKIT Obsidian 暗房界面与单行自适应折射液态玻璃 HUD
+- [x] 双向自动父子归属 + 拖动保护 + `Head → Body` `Tab` 切归属与脱离 +「整理父子归属」按钮、`全身主体（含头）` 提醒、L2 三态隐私复核与局部打码（`M` / `Esc`）、大圆角风格/场景卡片、`N` 键 10 类难负例选卡
+- [x] Windows 中文输入法物理键位兜底、`V` 选择模式左键/右键拖动画布、画框/拖动防误触死区、最大 1000% 缩放
 - [x] 多模型对照与极速审核：`·` 显隐全部模型、`1` 人工标注、`2–9` 多模型叠层（最多 8 组）+ 一键采纳与 `Ctrl+Z` 恢复、`Enter` 通过下一张 / `X` 退回废片
 - [x] 本地 `127.0.0.1` 会话令牌 + `Host/Origin` 校验 + 严格 CSP + Windows 提前拒绝排空修复；默认仅打印链接不擅自弹浏览器
 
-### 5. 视觉资产与自动化门禁
+### 5. 视觉资产、边界加固与自动化门禁
 - [x] 4 张项目视觉图（Hero Banner、给毛主一图看懂卡片、三层隔离流水线、四大黄金法则实拍图例，全量 `EXIF = 0`）
 - [x] GitHub Actions 双平台 CI（`.github/workflows/ci.yml`）：在干净的 `ubuntu-latest` 与 `windows-latest` 环境自动验证 `pip install .`、`ofaf --help`、普通与 `python -O` 全量单测、AST 零裸 `assert`、纯 LF 换行与 Studio 离线/JS 语法校验
-- [x] 社区首笔外部 PR #1 合入（`@fanhuahrg`）：补齐多主体重叠对照层归属/属性保留与 YOLO 歧义保护，并在真实无头 Chrome 159 下完成零外链与采纳/审核/撤销验证
+- [x] PR #1（`@fanhuahrg`）与 PR #2 已合入并发布 `v0.1.0`：覆盖多主体与 30 人合照边界加固（四点矩形、合照集群隔离阈值、`head_eye` 可选跳过仅标 `Body` 的正样本、L2 三态复核）与真实无头 Chrome 逐按钮手感验收
 
 ---
 
 ## 二、当前仍缺与待推进事项（按优先级排序）
 
-### P0 · 工具边界加固与真人手测（进入试点前最后收口）
-- [ ] **真实浏览器人工手测最终版 `ofaf studio`**：在中英文输入法切换下人工实测鼠标画框手感、`·`（反引号）全模型显隐、`1` 人工标注、`2–9` 模型对照、大圆角卡片与暗房红黑界面观感（无头 Chrome 采纳/审核/撤销链路已通过社区验证）
-- [x] **多主体与大合照边界加固（本地）**：拖动保留有效归属、兽头按 `Tab` 切全身、前后排漏头提示、四点矩形与空属性导入、合照集群隔离阈值、`head_eye` 可选跳过仅标 `Body` 的图片、L2 三态隐私复核
+### P0 · 首批 50 张探路审核与跨品牌联调
+- [ ] **首批 50 张手工标注探路包人工复核与打包**：在 `ofaf studio` 中完成首轮真人复核与打码确认，产出首个受控只读 `.tar` 包交付跨品牌合作方联调
+- [ ] **跨品牌下游零改格式读入验收**：验证索尼 A7R5 等下游链路直接消费 `ofaf export`（`YOLO / COCO`）产物并反馈实测痛点
 
-### P1 · Phase 1 首期试点（50 张探路 → 380 张完整闭环）
+### P1 · Phase 1 380 张首期试点闭环
 - [ ] **共建者对齐与 Tier 2 受控池搭建**：与首批摄影师/相机开发者敲定分工、半页《受控使用轻承诺》与私有受控快照存储方式（如私有只读网盘/对象存储）
-- [ ] **50 张最小探路包联调**：2 位共建者各出 1 场，先跑通入库 → `ofaf studio` 标注/复核 → 切分导出 → 跨品牌下游零改格式读入
 - [ ] **首批 ≥12 个合规 `shoot_id` 扩至 380 张**：凑齐约 250 张正样本（远景冷启/背影大全景/动态微糊/侧脸残头/多人多画风）+ 130 张 10 大类困难负样本
 - [ ] **30 张双人交叉盲标互审**：核对 `Head IoU ≥ 0.85`、`Eye 中心一致性 ≥ 90%`、多主体眼框归属一致率 `≥ 98%`、毛爪/玩偶误标 `0`，将暴露出的边界案例固化为 `01_annotation_sop.md v1.0`
 - [ ] **封存社区开放评测基准 `community_eval_v0`**：锁定 2–3 个独立场次（70–80 张）并产出首份双口径 `audit_report.md`

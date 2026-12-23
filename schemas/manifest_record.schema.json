@@ -59,7 +59,7 @@
     "consent_tier": {
       "type": "string",
       "enum": ["L1_dual_consent", "L2_public_scrubbed"],
-      "description": "L3 unauthorized candid shots are strictly forbidden and rejected at ingest."
+      "description": "L1_dual_consent covers mutual-consent shoots and photographer co-created archives obeying the four-no rules with unconditional shoot-level withdrawal; L2_public_scrubbed covers public-event co-created scenes requiring bystander face review/scrubbing; L3 unauthorized candid or scraped shots are strictly forbidden and rejected at ingest."
     },
     "consent_ref_hash": {
       "type": "string",
@@ -69,7 +69,7 @@
     "privacy_scrubbed": {
       "type": "boolean",
       "default": false,
-      "description": "True when L2 background bystander faces have been reviewed/blurred in the scrubbed copy."
+      "description": "True when bystander faces have been mosaic/blur-scrubbed in the saved image copy (see privacy_status for three-state L2 review)."
     },
     "privacy_status": {
       "type": ["string", "null"],

@@ -1,2 +1,3 @@
 shoot_id,original_local_folder_hint,contributor_alias,consent_tier,consent_date_utc,consent_evidence_note,withdrawal_status,notes
 shoot_example01,LOCAL_ONLY_DO_NOT_UPLOAD,photographer_a,L1_dual_consent,2026-12-22,Dual confirmation saved in local chat archive,active,Replace with real private local ledger; NEVER commit real records to git
+shoot_example02,LOCAL_ONLY_DO_NOT_UPLOAD,photographer_a,L1_dual_consent,2026-12-24,Co-created shoot archive; no opt-out; unconditional withdrawal enabled,active,Photographer co-created archive obeying 4-no rules and 7-day withdrawal SLA
