@@ -259,6 +259,13 @@ function dragBox([x,y,u,b]){
   canvas.onpointerup(event(u,b));
   draw(0);
 }
+function inspectorItem(text,el=$("inspector")){
+  if(el.textContent===text) return el;
+  for(const child of el.children){
+    const match=inspectorItem(text,child);
+    if(match) return match;
+  }
+}
 function checkFamily(boxes){
   check.deepEqual(boxes.map(a=>a.ann_id),[1,2,3,4]);
   check.deepEqual(boxes.map(a=>a.category),["eye","eye","head","body"]);
@@ -313,6 +320,165 @@ function checkFamily(boxes){
   check.match($("empty").firstChild.textContent,/没有图片/); check.ok($("package").disabled);
   $("exit").onclick(); check.ok(modal.open); check.ok(!closed);
   $("content").children.at(-1).onclick(); await ready(()=>closed);
+""")
+
+    def test_ui_eye_drag_keeps_manual_parent_and_rechecks_after_exit(self):
+        self.run_ui(r"""
+  rec.annotations=[];
+  addBox("head",[.10,.1,.44,.5]);
+  addBox("head",[.24,.1,.85,.5]);
+  addBox("head",[.69,.1,.94,.5]);
+  addBox("eye",[.40,.26,.46,.34]);
+  check.equal(current().parent_ann_id,2);
+  check.ok(key("Tab")); check.equal(current().parent_ann_id,1);
+  key("v");
+  dragBox([.43,.30,.42,.31]);  // Move, still closer to head 2.
+  dragBox([.45,.35,.47,.37]);  // Resize by the lower right corner.
+  check.ok(Math.abs(current().bbox_xyxy[2]-.47)<1e-8);
+  check.equal(candidates(current().bbox_xyxy,"head")[0].ann_id,2);
+  await flush();
+  check.deepEqual([current().parent_ann_id,current().instance_id],[1,1]);
+  dragBox([.43,.32,.78,.32]);
+  check.equal(current().parent_ann_id,null);
+  check.match($("toast").textContent,/多个候选/);
+  await flush();
+  check.equal(liveLint().errors[0].code,"INVALID_PARENT");
+  key("z",canvas,true);
+  dragBox([.43,.32,.56,.32]);
+  check.deepEqual([current().parent_ann_id,current().instance_id],[2,2]);
+  dragBox([.56,.32,.56,.85]);
+  check.equal(current().parent_ann_id,null);
+  dragBox([.56,.85,.43,.32]);
+  check.equal(current().parent_ann_id,2);
+  check.match($("toast").textContent,/多头重叠/);
+  await flush();
+""")
+
+    def test_ui_head_parent_cycle_and_bidirectional_detach(self):
+        self.run_ui(r"""
+  const first=newBox("body",[.08,.08,.49,.92],1);
+  const second=newBox("body",[.38,.10,.82,.9],2);
+  const taken=newBox("body",[.10,.10,.50,.91],3);
+  const other=newBox("head",[.12,.11,.19,.22],4);
+  const head=newBox("head",[.20,.15,.40,.35],5);
+  const eye=newBox("eye",[.25,.20,.29,.25],6);
+  rec.annotations=[first,second,taken,other,head,eye];
+  attach(other,taken); attach(eye,head);
+  selectBox(5);
+  const verify=(parent,instance)=>{
+    check.equal(head.parent_ann_id,parent);
+    check.equal(head.instance_id,instance);
+    check.deepEqual([eye.parent_ann_id,eye.instance_id],[5,instance]);
+  };
+  check.ok(inspectorItem("未关联全身主体"));
+  check.equal(controls.get("parent").disabled,false);
+  check.ok(key("Tab")); verify(1,1);
+  check.ok(inspectorItem("所属全身主体 #1"));
+  inspectorItem("切全身").onclick(); verify(2,2);  // Only the edge overlaps.
+  dragBox([.4,.35,.41,.36]); verify(2,2);
+  controls.get("parent").onclick(); verify(null,4);
+  check.ok(inspectorItem("未关联全身主体"));
+  check.match($("toast").textContent,/独立兽头/);
+  key("Tab"); verify(1,1);
+  dragBox([.32,.3,.87,.3]); verify(null,4);
+  check.match($("toast").textContent,/解除旧关联/);
+  key("z",canvas,true);
+  selectBox(1);
+  dragBox([.08,.08,.44,.45]);  // Resize body away from the head.
+  check.equal(anns()[4].parent_ann_id,null);
+  check.equal(anns()[4].instance_id,4);
+  check.equal(anns()[5].instance_id,4);
+  await flush();
+  check.equal(anns()[3].parent_ann_id,3);
+  check.equal(anns()[5].instance_id,anns()[4].instance_id);
+""")
+
+    def test_ui_crowd_cycle_undo_and_duplicate_instances(self):
+        self.run_ui(r"""
+  rec.annotations=[];
+  for(let i=0;i<30;i++){
+    const id=3*i+1;
+    const body=newBox("body",[.1,.05,.9,.92],id,i===29 ? Number.MAX_SAFE_INTEGER : id);
+    const head=newBox("head",[.3,.15,.65,.48],id+1);
+    const eye=newBox("eye",[.4,.23,.48,.31],id+2);
+    rec.annotations.push(body,head,eye);
+    attach(head,body); attach(eye,head);
+  }
+  rec.annotations.push(newBox("body",[.1,.05,.9,.92],91));
+  selectBox(2);
+  const original=structuredClone(anns());
+  key("Tab");
+  check.deepEqual([anns()[1].instance_id,anns()[2].instance_id],[91,91]);
+  key("Tab");
+  const solo=anns()[1].instance_id;
+  check.ok(Number.isSafeInteger(solo));
+  check.equal(anns()[2].instance_id,solo);
+  check.equal(anns()[1].parent_ann_id,null);
+  check.deepEqual(liveLint().errors,[]);
+  check.ok(!anns().some(a=>a.category==="body" && a.instance_id===solo));
+  dragBox([.65,.48,.66,.49]);
+  check.equal(anns()[1].parent_ann_id,null);
+  key("z",canvas,true);
+  key("z",canvas,true);
+  check.deepEqual([anns()[1].parent_ann_id,anns()[2].instance_id],[91,91]);
+  key("z",canvas,true);
+  check.deepEqual(anns(),original);
+  await flush(); check.deepEqual(liveLint().errors,[]);
+  rec.annotations.push(newBox("body",[.1,.1,.8,.8],92,1),newBox("head",[.1,.1,.4,.4],93,1));
+  changed();
+  const codes=()=>liveLint().errors.map(e=>e.code);
+  check.deepEqual(codes(),["DUPLICATE_BODY_INSTANCE","DUPLICATE_HEAD_INSTANCE"]);
+  await flush();
+  check.deepEqual(codes(),["DUPLICATE_BODY_INSTANCE","DUPLICATE_HEAD_INSTANCE"]);
+""")
+
+    def test_ui_crowd_neck_crop_uses_own_head_or_nearby_unpaired_head(self):
+        self.run_ui(r"""
+  const front=newBox("body",[.20,.36,.80,.95],1);
+  const own=newBox("head",[.33,.37,.59,.56],2,1);
+  const back=newBox("body",[.27,.1,.72,.73],3);
+  const rear=newBox("head",[.32,.16,.52,.35],4,3);
+  rec.annotations=[front,own,back,rear];
+  changed();
+  check.deepEqual(liveLint().warnings,[]);
+  check.equal(neckCrop(front,[front,back,rear]),false);
+  check.equal(neckCrop(front,[front,rear]),true);
+  check.equal(neckCrop(front,[front,own,rear]),false);
+  own.bbox_xyxy=[.33,.1,.59,.3];
+  check.equal(neckCrop(front),true);
+  check.equal(neckCrop(front,[front,own]),true);
+  check.equal(neckCrop(front,[front,newBox("head",[.33,.1,.59,.3],5)]),false);
+  check.equal(neckCrop(front,[front,newBox("head",[.75,.2,.9,.36],6)]),false);
+  await flush();
+""")
+
+    def test_ui_crowd_zoom_snap_and_static_error_outlines(self):
+        self.run_ui(r"""
+  const wheel=deltaY=>canvas.onwheel({clientX:500,clientY:340,deltaY,preventDefault(){}});
+  const anchor=normalized([500,340],view());
+  wheel(-1200); check.ok(zoom>4 && zoom<10);
+  wheel(-1200); check.equal(zoom,10); check.equal($("zoom").textContent,"1000%");
+  check.ok(normalized([500,340],view()).every((n,i)=>Math.abs(n-anchor[i])<1e-8));
+  wheel(4000); check.equal(zoom,.5); key("r");
+  rec.annotations=[];
+  addBox("head",[.012,.1,.989,.984]);
+  check.equal(current().truncated,false);
+  check.deepEqual(current().bbox_xyxy,[.012,.1,.989,.984]);
+  check.ok(liveLint().warnings.some(w=>/贴边/.test(w.message)));
+  addBox("head",[.007,.007,.994,.994]);
+  check.deepEqual(current().bbox_xyxy,[0,0,1,1]);
+  check.equal(current().truncated,true);
+  rec.annotations=Array.from({length:120},(_,i)=>newBox("eye",[.4,.4,.5,.5],i+1));
+  selected=1;
+  window.matchMedia=()=>({matches:false});
+  const strokes=[];
+  ctx.strokeRect=()=>strokes.push([ctx.strokeStyle,ctx.lineWidth]);
+  check.equal(liveLint().errors.length,120);
+  paint(); check.ok(frame);
+  draw(); check.equal(frame,null);
+  check.equal(strokes.filter(([color,width])=>color==="#ef4444" && width===3).length,119);
+  check.deepEqual(strokes.slice(-2),[["#fff",6],["#ef4444",4]]);
+  await flush();
 """)
 
     def test_ui_modal_shortcut_isolation(self):
@@ -523,6 +689,46 @@ function checkFamily(boxes){
                     self.assertEqual(eye["instance_id"], 7)
                     self.assertTrue(eye["occluded"])
 
+    def test_overlay_nullable_attributes_and_link_fallback(self):
+        model = self.root / "nullable.jsonl"
+        coco = self.root / "nullable.json"
+        head = dict(HEAD, attributes=None)
+        # The nearer head would be ambiguous without the nested parent. Its group
+        # number is intentionally unrelated to any local or inferred annotation ID.
+        eye = dict(ann_id=2, category="eye", bbox_xyxy=[.4, .4, .5, .5],
+                   parent_ann_id=None, attributes={"parent_ann_id": 1})
+        near = dict(HEAD, ann_id=3, bbox_xyxy=[.3, .3, .6, .6], instance_id=None,
+                    attributes={"instance_id": None, "group_id": 77})
+        write_jsonl_atomic(model, [{"image_id": IMG, "annotations": [head, eye, near]}])
+        coco.write_text(json.dumps({
+            "images": [{"id": 1, "file_name": self.png.name}],
+            "categories": [{"id": 1, "name": "head"}, {"id": 2, "name": "eye"}],
+            "annotations": [
+                dict(id=1, image_id=1, category_id=1, bbox=[10, 10, 70, 80], attributes=None, instance_id=1),
+                dict(id=2, image_id=1, category_id=2, bbox=[32, 32, 8, 8], instance_id=None,
+                     parent_ann_id=None, attributes=eye["attributes"]),
+                dict(id=3, image_id=1, category_id=1, bbox=[22, 22, 28, 28], instance_id=None,
+                     attributes=near["attributes"]),
+            ],
+        }), encoding="utf-8")
+        with StudioServer(self.manifest, model_labels=[f"JSONL={model}", f"COCO={coco}"]) as server:
+            for layer in server.state()["model_overlays"]:
+                boxes = layer["by_image"][IMG]
+                self.assertFalse(any(b.get("adoption_error") for b in boxes))
+                self.assertEqual(boxes[1]["fields"]["parent_ann_id"], 1)
+                self.assertEqual(boxes[1]["fields"]["instance_id"], 1)
+                self.assertEqual(boxes[2]["fields"]["instance_id"], 77)
+        body = dict(HEAD, category="body", instance_id=None, attributes={"instance_id": None, "group_id": 77})
+        write_jsonl_atomic(model, [{"image_id": IMG, "annotations": [body, dict(body, ann_id=2)]}])
+        with StudioServer(self.manifest, model_labels=[f"JSONL={model}"]) as server:
+            boxes = server.state()["model_overlays"][0]["by_image"][IMG]
+            self.assertTrue(all(b.get("adoption_error") for b in boxes))
+        for invalid in ([], False, ""):
+            write_jsonl_atomic(model, [{"image_id": IMG, "annotations": [dict(head, attributes=invalid)]}])
+            with StudioServer(self.manifest, model_labels=[f"JSONL={model}"]) as server:
+                box, = server.state()["model_overlays"][0]["by_image"][IMG]
+                self.assertTrue(box["adoption_error"])
+
     def run_cli_ui(self, manifest, actions, *options):
         cmd = [sys.executable, *(["-O"] if sys.flags.optimize else []), "-m", "openfurryaf_data",
                "studio", "--manifest", manifest, "--no-open", "--json", *options]
@@ -716,6 +922,115 @@ function checkFamily(boxes){
         self.assertEqual(result["summary"]["error_records"], 1)
         self.assertEqual(self.api("/api/package", {}, 422)["error_code"], "LINT_FAILED")
         self.assertFalse(list(self.root.glob("*.tar")))
+
+    def test_privacy_status_partial_edits_and_exact_restore(self):
+        self.rows[0].update(consent_tier="L2_public_scrubbed")
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.assertEqual(self.api("/api/state")["summary"]["l2_unreviewed"], 1)
+
+        def save(status=200, **fields):
+            return self.api("/api/record/save", {"image_id": IMG, **fields}, status)
+
+        for bad in ("unknown", [], False, "scrubbed"):
+            save(400, privacy_status=bad)
+        for value in ("unchecked", "no_bystander"):
+            save(400, privacy_status=value, privacy_scrubbed=True)
+        self.assertEqual(read_jsonl(self.manifest), self.rows)
+        for value in (None, "unchecked", "no_bystander"):
+            count = int(value != "no_bystander")
+            saved = save(privacy_status=value)
+            self.assertEqual(saved["summary"]["l2_unreviewed"], count)
+            save(400, privacy_status="scrubbed")
+            if value is not None:
+                save(400, privacy_scrubbed=True)
+            blurred = self.api("/api/image/blur", BLUR)
+            self.assertEqual(blurred["privacy_status"], "scrubbed")
+            self.assertTrue(blurred["privacy_scrubbed"])
+            self.assertEqual(blurred["summary"]["l2_unreviewed"], 0)
+            save(400, privacy_scrubbed=False)
+            save(400, privacy_status="unchecked")
+            save(400, privacy_status="no_bystander")
+            undo = self.api("/api/image/undo_blur", {"image_id": IMG})
+            self.assertFalse(undo["privacy_scrubbed"])
+            self.assertEqual(undo["privacy_status"], value)
+            self.assertEqual(undo["summary"]["l2_unreviewed"], count)
+            self.assertEqual(read_jsonl(self.manifest)[0], saved["record"])
+
+    def test_ui_second_blur_retires_only_unreachable_privacy_undo(self):
+        self.rows[0]["consent_tier"] = "L2_public_scrubbed"
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.run_ui(r"""
+  addBox("eye",[.32,.24,.4,.32]);
+  inspectorItem("确认无清晰路人").onclick();
+  key("m"); $("mode").value="mosaic"; $("strength").value="20";
+  for (const region of [[.25,.25,.5,.5],[.55,.55,.75,.75]]) {
+    dragBox(region); $("apply").onclick();
+    await ready(()=>picture && rec.privacy_scrubbed);
+  }
+  $("revert").onclick(); await ready(()=>picture && $("revert").disabled);
+  key("z",canvas,true); await flush();
+  check.equal(anns().length,1);
+  check.equal(rec.privacy_status,"scrubbed"); check.equal(rec.privacy_scrubbed,true);
+""")
+
+    def test_ui_l2_confirmation_blur_undo_and_package_notice(self):
+        self.rows[0]["consent_tier"] = "L2_public_scrubbed"
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.run_ui(r"""
+  inspectorItem("确认无清晰路人").onclick();
+  await ready(()=>!dirty);
+  check.equal((await api("/api/state")).records[0].privacy_status,"no_bystander");
+  check.equal(state.summary.l2_unreviewed,0);
+  inspectorItem("已确认无路人 ✓").onclick(); await flush();
+  check.equal(rec.privacy_status,"unchecked"); check.equal(state.summary.l2_unreviewed,1);
+  key("z",canvas,true); await flush();
+  check.equal(rec.privacy_status,"no_bystander"); check.equal(state.summary.l2_unreviewed,0);
+  key("z",canvas,true); await flush();
+  check.equal(rec.privacy_status,null); check.equal(state.summary.l2_unreviewed,1);
+  inspectorItem("确认无清晰路人").onclick();
+  key("m"); $("mode").value="mosaic"; $("strength").value="20";
+  dragBox([.25,.25,.75,.75]); $("apply").onclick();
+  await ready(()=>picture && rec.privacy_scrubbed);
+  check.equal(rec.privacy_status,"scrubbed");
+  check.ok(inspectorItem("已打码脱敏 ✓")); check.ok(!inspectorItem("确认无清晰路人"));
+  key("z",canvas,true); await flush();
+  check.equal(rec.privacy_status,"scrubbed"); check.equal(rec.privacy_scrubbed,true);
+  $("revert").onclick(); await ready(()=>picture && !rec.privacy_scrubbed);
+  check.equal(rec.privacy_status,"no_bystander"); check.ok(inspectorItem("已确认无路人 ✓"));
+  $("package").onclick(); await ready(()=>modal.open);
+  check.ok($("content").children.some(el=>/2 张图片尚未审核/.test(el.textContent)));
+  modal.close(); activate(1); await ready(()=>picture);
+  check.ok(!inspectorItem("确认无清晰路人"));
+""")
+
+        receipt = self.api("/api/package", {"strict_l2_scrubbed": True})
+        self.assertEqual(receipt["record_count"], 2)
+        cmd = [sys.executable, *(["-O"] if sys.flags.optimize else []), "-B", "-m", "openfurryaf_data",
+               "export", "--manifest", self.manifest, "--images-dir", self.images, "--out", self.root / "release",
+               "--strict-l2-scrubbed", "--json"]
+        run = subprocess.run(cmd, capture_output=True, env=dict(os.environ, PYTHONPATH=str(ROOT / "src")), timeout=20)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertEqual(json.loads(run.stdout)["exported_images"], 2)
+
+    def test_package_require_approved_excludes_rejected_and_counts_missing_status(self):
+        self.rows[1]["review_status"] = "unreviewed"
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.api("/api/package", {"require_approved": 1}, 400)
+        strict = {"require_approved": True}
+        blocked = self.api("/api/package", strict, 422)
+        self.assertEqual(blocked["error_code"], "UNREVIEWED_MANUAL")
+        self.assertEqual([e["image_id"] for e in blocked["errors"]], [r["image_id"] for r in self.rows])
+        self.assertFalse(list(self.root.glob("*.tar")))
+        self.assertEqual(self.api("/api/package", {})["unreviewed_count"], 2)
+        self.api("/api/record/save", {"image_id": self.rows[1]["image_id"], "review_status": "rejected"})
+        receipt = self.api("/api/package", {"require_approved": False})
+        self.assertEqual((receipt["unreviewed_count"], receipt["excluded_rejected_count"]), (1, 1))
+        self.api("/api/record/save", {"image_id": IMG, "review_status": "draft_auto"})
+        drafts = self.api("/api/package", strict | {"allow_unreviewed_drafts": True}, 422)
+        self.assertEqual(drafts["errors"][0]["code"], "DRAFT_AUTO_UNREVIEWED")
+        self.api("/api/record/save", {"image_id": IMG, "review_status": "approved"})
+        approved = self.api("/api/package", strict)
+        self.assertEqual((approved["record_count"], approved["unreviewed_count"]), (1, 0))
 
     def test_redaction_and_exact_undo(self):
         for row, mode in [(self.rows[0], "mosaic"), (self.rows[0], "blur"), (self.rows[1], "blur")]:
