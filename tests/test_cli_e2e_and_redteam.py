@@ -288,6 +288,29 @@ class WorkflowTests(Fixtures):
         self.assertEqual(read_jsonl(self.source)[0]["label_source"], "imported")
         self.cli(True, "lint", "--manifest", self.source, "--strict-reviewed")
 
+    def test_crowd_threshold_and_profile_skip_flags(self):
+        rec = sample() | {"consent_tier": L2, "privacy_scrubbed": False, "privacy_status": "no_bystander",
+                          "identity_cluster_ids": ["anon_c0001"]}
+        image = self.images / rec["file_name"]
+        Image.new("RGB", (160, 96)).save(image)
+        rec["sha256"] = digest(image)
+        body = sample() | {"image_id": "img_0002", "file_name": "img_0002.jpg",
+                           "identity_cluster_ids": [f"anon_c{i:04d}" for i in range(1, 6)]}
+        body["annotations"][0]["category"] = "body"
+        write_jsonl_atomic(self.source, [rec, body])
+        split = self.root / "split.jsonl"
+        args = ("split-dedup", "--manifest", self.source, "--out", split)
+        self.cli(False, *args, "--crowd-cluster-threshold", "-1", code=15)
+        default = self.cli(False, *args)
+        disabled = self.cli(True, *args, "--crowd-cluster-threshold", "0")
+        self.assertEqual(default["leakage_check"]["crowd_bridge_images_ignored"], 1)
+        self.assertEqual(disabled["leakage_check"]["crowd_bridge_images_ignored"], 0)
+        args = ("export", "--manifest", split, "--images-dir", self.images, "--out", self.out,
+                "--class-profile", "head_eye", "--strict-l2-scrubbed")
+        self.assertIn("--skip-empty-profile-positives", self.cli(False, *args, code=13)["hint"])
+        report = self.cli(True, *args, "--skip-empty-profile-positives")
+        self.assertEqual((report["exported_images"], report["skipped_empty_profile_positives"]), (1, 1))
+
     def test_workflow_and_optimized_parity(self):
         results = []
         for optimized in (False, True):

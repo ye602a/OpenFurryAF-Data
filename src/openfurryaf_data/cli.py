@@ -94,6 +94,8 @@ def _parser() -> _Parser:
     p.add_argument("--eval-ratio", type=float, default=0.15)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-strong-isolation", dest="strong_cross_shoot_isolation", action="store_false")
+    p.add_argument("--crowd-cluster-threshold", type=int, default=5,
+                   help="达到该匿名集群数的合照不用于跨场次合并，默认 5，设为 0 关闭。")
 
     p = command("audit", "审计采样配比，默认违规退出 15。", policy=True)
     p.add_argument("--split", dest="split_filter", choices=sorted(ALLOWED_SPLITS | {"all"}), default="train")
@@ -108,6 +110,8 @@ def _parser() -> _Parser:
     p.add_argument("--images-dir", required=True, type=Path)
     p.add_argument("--format", dest="export_format", choices=("yolo", "coco"), default="yolo")
     p.add_argument("--class-profile", choices=("full", "head_eye"), default="full")
+    p.add_argument("--skip-empty-profile-positives", action="store_true",
+                   help="跳过所选类别中没有目标框的正样本。")
     p.add_argument("--strict-l2-scrubbed", action="store_true", help="要求所有导出的 L2 图片已确认脱敏。")
     p.add_argument("--no-copy-images", dest="copy_images", action="store_false")
 
@@ -241,7 +245,8 @@ def _summary(command, result):
             issues = [f"第 {first['record']} 条 {first['message']}"]
         return "\n".join([result["message"], *issues, result["hint"]])
     if command == "ingest":
-        labels = (f"匹配预标 {result['imported_count']} 张，眼框归属待复核 {len(result['ambiguous_images'])} 张。"
+        labels = (f"匹配预标 {result['imported_count']} 张，未匹配正样本 {result['unmatched_label_images']} 张，"
+                  f"眼框归属待复核 {len(result['ambiguous_images'])} 张。"
                   if "imported_count" in result else "")
         return (f"入库 {result['ingested_count']} 张，拦截 {len(result['rejected'])} 张，"
                 f"跳过重复 {len(result['duplicates_skipped'])} 张。{labels}清单 {result['manifest_path']}")
@@ -258,6 +263,8 @@ def _summary(command, result):
         return skipped + f"去重后保留 {result['output_count']} 张，划分结果 {result['split_counts']}。"
     if command == "audit":
         return skipped + f"审计 {result['record_count']} 张，{len(result['violations'])} 项违规，{len(result['warnings'])} 个警告。"
+    if result["skipped_empty_profile_positives"]:
+        skipped += f"已跳过 {result['skipped_empty_profile_positives']} 张所选类别无框的正样本。"
     return skipped + f"已将 {result['exported_images']} 条记录导出至 {result['output_dir']}。"
 
 

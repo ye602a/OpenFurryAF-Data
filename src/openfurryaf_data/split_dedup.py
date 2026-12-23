@@ -160,11 +160,19 @@ def _cluster(records, images_dir, embeddings_npz, threshold, whiten):
     return mode, diagnostics
 
 
-def _assign(records, locked, strong, val_ratio, eval_ratio, seed):
+def _is_crowd_bridge(rec, crowd_cluster_threshold):
+    return crowd_cluster_threshold > 0 and len(rec["identity_cluster_ids"]) >= crowd_cluster_threshold
+
+
+def _assign(records, locked, strong, val_ratio, eval_ratio, seed, crowd_cluster_threshold):
     by_shoot = _Components(r["shoot_id"] for r in records)
     first_shoot = {}
+    ignored = 0
     if strong:
         for rec in records:
+            if _is_crowd_bridge(rec, crowd_cluster_threshold):
+                ignored += 1
+                continue
             shoot = rec["shoot_id"]
             for cluster in rec["identity_cluster_ids"]:
                 other = first_shoot.setdefault(cluster, shoot)
@@ -208,21 +216,27 @@ def _assign(records, locked, strong, val_ratio, eval_ratio, seed):
         counts[chosen].update(delta)
         for rec in group:
             rec["split"] = chosen
-    return {split: {"total": sum(c.values()), "positive": c["positive"],
-                    "hard_negative": c["hard_negative"]} for split, c in counts.items()}
+    summary = {split: {"total": sum(c.values()), "positive": c["positive"],
+                       "hard_negative": c["hard_negative"]} for split, c in counts.items()}
+    return summary, ignored
 
 
-def _verify(records, strong):
+def _verify(records, strong, crowd_cluster_threshold):
     shoots, clusters = defaultdict(set), defaultdict(set)
+    crowd_clusters = defaultdict(set)
     for rec in records:
         shoots[rec["shoot_id"]].add(rec["split"])
+        crowd = strong and _is_crowd_bridge(rec, crowd_cluster_threshold)
+        target = crowd_clusters if crowd else clusters
         for cluster in rec["identity_cluster_ids"]:
-            clusters[cluster].add(rec["split"])
+            target[cluster].add(rec["split"])
     shoot_overlap = sorted(s for s, splits in shoots.items() if len(splits) > 1)
     cluster_overlap = sorted(c for c, splits in clusters.items() if len(splits) > 1)
     if shoot_overlap or (strong and cluster_overlap):
         raise PolicyViolationError("划分存在跨集泄漏。", details={"shoots": shoot_overlap, "clusters": cluster_overlap})
+    crowd_overlap = sorted(c for c, splits in crowd_clusters.items() if len(splits | clusters[c]) > 1)
     return {"passed": True, "shoot_overlap": shoot_overlap, "cluster_overlap": cluster_overlap,
+            "crowd_cluster_overlap": crowd_overlap,
             "strong_cross_shoot_isolation": strong}
 
 
@@ -231,8 +245,10 @@ def run_split_dedup(
     policy_path: Path | None = None, embeddings_npz: Path | None = None,
     use_shrinkage_zca: bool = False, lock_eval_shoots: list[str] | None = None,
     val_ratio: float = 0.15, eval_ratio: float = 0.15, seed: int = 42,
-    strong_cross_shoot_isolation: bool = True,
+    strong_cross_shoot_isolation: bool = True, crowd_cluster_threshold: int = 5,
 ) -> dict[str, Any]:
+    if type(crowd_cluster_threshold) is not int or crowd_cluster_threshold < 0:
+        raise PolicyViolationError("crowd_cluster_threshold 必须为非负整数。")
     if (not all(is_finite_number(v) and 0 <= v <= 1 for v in (val_ratio, eval_ratio))
             or val_ratio + eval_ratio > 1):
         raise PolicyViolationError("验证集和评测集比例必须非负且总和不超过 1。")
@@ -269,16 +285,19 @@ def run_split_dedup(
             seen[digest] = rec
             records.append(rec)
     mode, whitening = _cluster(records, images_dir, embeddings_npz, threshold, use_shrinkage_zca)
-    counts = _assign(records, locked, strong_cross_shoot_isolation, val_ratio, eval_ratio, seed)
-    verification = _verify(records, strong_cross_shoot_isolation)
+    counts, ignored = _assign(records, locked, strong_cross_shoot_isolation, val_ratio, eval_ratio,
+                              seed, crowd_cluster_threshold)
+    verification = _verify(records, strong_cross_shoot_isolation, crowd_cluster_threshold)
+    verification["crowd_bridge_images_ignored"] = ignored
 
     sizes = Counter(c for rec in records for c in rec["identity_cluster_ids"])
     positives = []
     for rec in records:
         rec["sample_weight"] = 1.0
         if rec["sample_type"] == "positive":
-            size = max((sizes[c] for c in rec["identity_cluster_ids"]), default=1)
-            rec["sample_weight"] = max(floor, size ** exponent)
+            cids = rec["identity_cluster_ids"]
+            if cids:
+                rec["sample_weight"] = math.fsum(max(floor, sizes[c] ** exponent) for c in cids) / len(cids)
             positives.append(rec)
     # Preserve both the training mean and the mean over the complete manifest.
     for training in (True, False):

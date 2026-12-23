@@ -44,9 +44,16 @@ def _scrub(path: Path, max_edge: int, quality: int) -> tuple[bytes, int, int, tu
     verify_container(path)
     with Image.open(path) as original:
         raw_size = original.size
-        orientation = original.getexif().get(274, 1)
+        raw_orient = original.getexif().get(274, 1)
+        orientation = raw_orient if type(raw_orient) is int and 1 <= raw_orient <= 8 else 1
         original.load()
-        rgb = ImageOps.exif_transpose(original).convert("RGB")
+        transposed = ImageOps.exif_transpose(original)
+        if "A" in transposed.getbands() or "transparency" in transposed.info:
+            rgba = transposed.convert("RGBA")
+            rgb = Image.new("RGB", rgba.size, (128, 128, 128))
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            rgb = transposed.convert("RGB")
     if max(rgb.size) > max_edge:
         rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS, reducing_gap=None)
     if min(rgb.size) < 64:
@@ -217,6 +224,13 @@ def ingest_shoot(
                 records, with_labels_path, label_format, originals=originals, classes_path=classes_path,
                 label_source=label_source, strict_ambiguous=strict_ambiguous,
             )
+            unmatched = 0
+            for rec in records:
+                if (rec["sample_type"] == "positive" and rec["review_status"] == "unreviewed"
+                        and not rec["annotations"]):
+                    rec.update(review_status="draft_auto", label_source=label_source)
+                    unmatched += 1
+            label_summary["unmatched_label_images"] = unmatched
         manifest_sha = write_jsonl_atomic(stage / manifest.name, records)
         sums = {f"images/{rec['file_name']}": rec["sha256"] for rec in records}
         sums[manifest.name] = manifest_sha
