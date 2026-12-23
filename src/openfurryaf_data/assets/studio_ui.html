@@ -100,51 +100,92 @@ aside,.stage{min-height:0;min-width:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none}
 #empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--dim);padding:20px;overflow-wrap:anywhere;z-index:5}
 .glass{
-  background:var(--glass-bg);background-image:var(--glass-spec);
-  border:1px solid var(--glass-rim);
-  backdrop-filter:blur(24px) saturate(165%);-webkit-backdrop-filter:blur(24px) saturate(165%);
-  box-shadow:var(--shadow-floating),inset 0 1px 0 rgba(255,255,255,.18);
-  color:#faf9f6;text-shadow:0 1px 2px rgba(0,0,0,.55);
-  pointer-events:auto
+  position:relative;isolation:isolate;overflow:hidden;
+  --veil:.48;--g-ink:rgba(250,249,246,.97);--g-muted:rgba(226,230,238,.84);
+  --g-btn:rgba(255,255,255,.08);--g-btn-b:rgba(255,255,255,.15);--g-hover:rgba(255,255,255,.16);
+  --g-kbd-bg:rgba(255,255,255,.11);--g-kbd-b:rgba(255,255,255,.26);
+  --g-halo:0 1px 2px rgba(0,0,0,.68),0 0 7px rgba(0,0,0,.32);
+  --g-ok:#58d68d;--g-warn:#f5b952;--g-err:#ff614d;--g-accent:#f2543b;--g-accent-bg:rgba(242,84,59,.28);
+  background-color:rgba(18,20,26,var(--veil));
+  background-image:linear-gradient(168deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.03) 44%,rgba(255,255,255,.01) 72%,rgba(215,232,255,.09) 100%);
+  border:none;
+  backdrop-filter:url(#lg-refract) blur(14px) saturate(185%) contrast(1.04);
+  -webkit-backdrop-filter:blur(20px) saturate(180%);
+  box-shadow:var(--shadow-floating),inset 0 1px .5px rgba(255,255,255,.32),inset 0 -1px 2px rgba(0,0,0,.28);
+  color:var(--g-ink);text-shadow:var(--g-halo);
+  pointer-events:auto;
+  transition:background-color .34s var(--ease),color .34s var(--ease),box-shadow .34s var(--ease)
 }
+@supports not (backdrop-filter:url(#lg-refract)){
+  .glass{backdrop-filter:blur(20px) saturate(180%)}
+}
+.glass::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.2px;pointer-events:none;z-index:3;
+  background:linear-gradient(138deg,rgba(255,255,255,.74) 0%,rgba(255,255,255,.24) 22%,rgba(255,255,255,.05) 48%,rgba(255,255,255,.03) 68%,rgba(210,232,255,.36) 91%,rgba(255,255,255,.48) 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude
+}
+.glass::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
+  opacity:var(--glow,0);transition:opacity .26s var(--ease);
+  background:radial-gradient(130px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.20),transparent 72%)
+}
+.glass>*{position:relative;z-index:2}
+.glass[data-glass=light]{
+  --veil:.64;--g-ink:rgba(12,15,20,.96);--g-muted:rgba(24,30,40,.80);
+  --g-btn:rgba(14,18,26,.07);--g-btn-b:rgba(14,18,26,.14);--g-hover:rgba(14,18,26,.13);
+  --g-kbd-bg:rgba(255,255,255,.72);--g-kbd-b:rgba(14,18,26,.22);
+  --g-halo:0 1px 1px rgba(255,255,255,.78);
+  --g-ok:#146e3c;--g-warn:#8f5109;--g-err:#b82112;--g-accent:#be2714;--g-accent-bg:rgba(190,39,20,.16);
+  background-color:rgba(246,248,252,var(--veil));
+  background-image:linear-gradient(168deg,rgba(255,255,255,.68) 0%,rgba(255,255,255,.16) 46%,rgba(255,255,255,.08) 76%,rgba(255,255,255,.34) 100%);
+  box-shadow:0 2px 8px rgba(0,0,0,.16),0 10px 28px rgba(0,0,0,.14),inset 0 1px 1px rgba(255,255,255,.88),inset 0 -1px 2px rgba(14,18,26,.12)
+}
+.glass[data-glass=light]::before{
+  background:linear-gradient(138deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,.42) 24%,rgba(14,18,26,.09) 50%,rgba(14,18,26,.13) 72%,rgba(255,255,255,.62) 93%,rgba(255,255,255,.86) 100%)
+}
+.glass[data-glass=light]::after{
+  background:radial-gradient(130px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.46),transparent 72%)
+}
+.glass kbd{background:var(--g-kbd-bg);border-color:var(--g-kbd-b);color:var(--g-ink);text-shadow:none}
+.glass button:disabled{opacity:.46}
 .stage-top{position:absolute;top:10px;left:12px;right:12px;z-index:12;display:flex;flex-direction:column;align-items:center;gap:5px;pointer-events:none}
-.tip{padding:3px 12px;border-radius:var(--r-pill);background:rgba(14,14,16,.76);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:rgba(244,242,237,.84);font-size:11.5px;text-align:center;text-shadow:0 1px 2px rgba(0,0,0,.5);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tip{padding:3px 13px;border-radius:var(--r-pill);font-size:11.5px;text-align:center;color:var(--g-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #layers{display:flex;align-items:center;max-height:16vh;max-width:100%;overflow:auto;justify-content:center;flex-wrap:wrap;gap:4px;padding:4px 7px;border-radius:var(--r-pill)}
-#layers button{height:26px;padding:0 8px;font-size:11.5px;border-radius:14px;background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14);color:#faf9f6;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+#layers button{height:26px;padding:0 8px;font-size:11.5px;border-radius:14px;background:var(--g-btn);border-color:var(--g-btn-b);color:var(--g-ink);text-shadow:var(--g-halo)}
 #layers .dot{color:var(--layer);flex:none;box-shadow:0 0 6px var(--layer)}
 #layers button[aria-pressed=false]{opacity:.52;background:transparent;border-color:transparent}
-#layers button:hover{opacity:1;border-color:var(--layer);background:rgba(255,255,255,.13)}
+#layers button:hover{opacity:1;border-color:var(--layer);background:var(--g-hover)}
 #layers .model{display:flex;gap:2px;max-width:100%;align-items:center}
 #layers .model button:first-child{min-width:0}
 #layers .model .ellipsis{max-width:12em}
-#layers .adopt{font-size:11.5px;color:#ffd0c4;background:rgba(224,68,38,.24);border-color:rgba(224,68,38,.48);padding:0 7px}
-#layers .adopt:hover{background:var(--accent);color:#fff;border-color:transparent}
-#layers small{font-size:11.5px;color:rgba(244,242,237,.78);padding:0 6px}
+#layers .adopt{font-size:11.5px;color:var(--g-ink);background:var(--g-accent-bg);border-color:var(--g-accent);padding:0 7px;font-weight:600}
+#layers .adopt:hover{background:var(--accent);color:#fff;border-color:transparent;text-shadow:none}
+#layers small{font-size:11.5px;color:var(--g-muted);padding:0 6px}
 
 /* Bottom Unified Single-Row Edge-Anchored Liquid Glass HUD */
 .stage-bottom{position:absolute;bottom:12px;left:12px;right:12px;z-index:12;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .hud-bottom{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
 .hud-nav,.hud-save{height:40px;padding:4px 5px;border-radius:var(--r-pill);display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
-.hud-nav button,.hud-save button{height:30px;padding:0 7px;border-radius:15px;font-size:11.5px;color:#faf9f6;text-shadow:0 1px 2px rgba(0,0,0,.5)}
-.hud-nav button:hover:enabled,.hud-save button:hover:enabled{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.18)}
-.glass button:disabled{opacity:.48}
-#info{font-size:11.5px;color:rgba(244,242,237,.90);padding:0 4px;max-width:72px;font-variant-numeric:tabular-nums;text-align:center}
+.hud-nav button,.hud-save button{height:30px;padding:0 7px;border-radius:15px;font-size:11.5px;color:var(--g-ink);text-shadow:var(--g-halo)}
+.hud-nav button:hover:enabled,.hud-save button:hover:enabled{background:var(--g-hover);border-color:var(--g-btn-b)}
+#info{font-size:11.5px;color:var(--g-ink);padding:0 4px;max-width:72px;font-variant-numeric:tabular-nums;text-align:center;font-weight:500}
 .hud-save #save{font-weight:600}
-.hud-save #save.ok{color:#6ee7a0}
-.hud-save #save.warning{color:#fbbf58}
-.hud-save #save.error{color:#ff7b6b}
+.hud-save #save.ok{color:var(--g-ok)}
+.hud-save #save.warning{color:var(--g-warn)}
+.hud-save #save.error{color:var(--g-err)}
 
 .dock{height:44px;padding:4px 6px;border-radius:var(--r-pill);display:flex;align-items:center;justify-content:safe center;gap:2px;flex-wrap:nowrap;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
-.dock button,#maskBar button{height:34px;padding:0 6px;border-radius:17px;font-size:11.5px;font-weight:500;gap:3px;color:#faf9f6;text-shadow:0 1px 2px rgba(0,0,0,.5);flex-shrink:0}
-.dock button:hover:enabled,#maskBar button:hover:enabled{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.18)}
-.dock button[aria-pressed=true]{color:#ffffff;background:rgba(224,68,38,.30);border-color:var(--tool,var(--accent));box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.dock button,#maskBar button{height:34px;padding:0 6px;border-radius:17px;font-size:11.5px;font-weight:500;gap:3px;color:var(--g-ink);text-shadow:var(--g-halo);flex-shrink:0}
+.dock button:hover:enabled,#maskBar button:hover:enabled{background:var(--g-hover);border-color:var(--g-btn-b)}
+.dock button[aria-pressed=true]{color:var(--g-ink);background:var(--g-accent-bg);border-color:var(--tool,var(--g-accent));font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.26)}
 .dock svg{display:none}
-.dock #zoom{height:24px;padding:0 6px;border-radius:12px;background:rgba(255,255,255,.11);color:#faf9f6;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;margin-left:2px;flex-shrink:0}
-#maskBar{padding:4px 8px;border-radius:var(--r-pill);border-color:rgba(244,114,182,.48);background:rgba(36,16,28,.82);color:#ffe0f0;gap:6px;font-size:11.5px;flex-wrap:wrap;justify-content:center}
+.dock #zoom{height:24px;padding:0 6px;border-radius:12px;background:var(--g-btn);border:1px solid var(--g-btn-b);color:var(--g-ink);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;margin-left:2px;flex-shrink:0;text-shadow:none}
+#maskBar{padding:4px 8px;border-radius:var(--r-pill);background-color:rgba(40,14,30,.72);color:#ffe4f2;gap:6px;font-size:11.5px;flex-wrap:wrap;justify-content:center}
 #maskBar input{width:76px;accent-color:var(--mask)}
 #maskBar .primary{background:var(--mask);color:#2b0c1e;text-shadow:none;font-weight:700}
-#maskBar select{padding:3px 6px;height:28px;border-radius:14px;background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.18)}
-#closeMask{background:rgba(244,114,182,.26);border-color:var(--mask);font-weight:600}
+#maskBar select{padding:3px 6px;height:28px;border-radius:14px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#ffe4f2}
+#closeMask{background:rgba(244,114,182,.26);border-color:var(--mask);font-weight:600;color:#ffe4f2}
 #toast{position:absolute;top:84px;left:50%;transform:translateX(-50%);background:var(--inv-bg);color:var(--inv-fg);border:1px solid rgba(255,255,255,.22);box-shadow:var(--shadow-floating);padding:6px 14px;border-radius:var(--r-pill);pointer-events:none;width:max-content;max-width:90%;overflow-wrap:anywhere;font-size:12px;font-weight:600;z-index:16}
 #toast.warning{background:rgba(46,32,12,.92);color:#ffd27d;border-color:rgba(229,169,76,.62);backdrop-filter:blur(16px)}
 
@@ -231,6 +272,14 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+  <defs>
+    <filter id="lg-refract" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="lgMap" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="11" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
 <header>
   <div class="brand flex">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
@@ -267,7 +316,7 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
       <div id="toast" role="status" hidden></div>
     </div>
     <div class="stage-top">
-      <div class="tip">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
+      <div class="tip glass">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
       <div id="layers" class="glass" role="group" aria-label="人工标注与模型对照层显隐开关"></div>
     </div>
     <div class="stage-bottom">
@@ -332,7 +381,123 @@ let state, rec, index = -1, filter = 0, selected = null, tool = "select", showHi
 const visibleModels = new Set();
 const models = () => state?.model_overlays || [];
 const modelBoxes = model => Object.hasOwn(model.by_image,rec?.image_id) ? model.by_image[rec.image_id] : [];
-let picture, loadId = 0, zoom = 1, pan = [0,0], drag, space = false, frame, toastTimer;
+let picture, sampleBuf, loadId = 0, zoom = 1, pan = [0,0], drag, space = false, frame, toastTimer, glassKey = "";
+const glassState = new WeakMap();
+function initLiquidGlass() {
+  if (typeof document.querySelectorAll !== "function") return;
+  const fe = $("lgMap");
+  if (fe) {
+    const c = document.createElement("canvas");
+    if (typeof c.getContext === "function" && typeof c.toDataURL === "function") {
+      const w = 160, h = 48, r = h / 2, bevel = 13;
+      c.width = w; c.height = h;
+      const g = c.getContext("2d");
+      if (g && typeof g.createImageData === "function") {
+        const img = g.createImageData(w, h), d = img.data;
+        const bx = w / 2 - r;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const qx = x + .5 - w / 2, qy = y + .5 - h / 2;
+            const ax = Math.abs(qx) - bx, ay = Math.abs(qy);
+            let dist, nx, ny;
+            if (ax > 0) {
+              const len = Math.hypot(ax, ay) || 1;
+              dist = r - len;
+              nx = Math.sign(qx) * ax / len;
+              ny = Math.sign(qy) * ay / len;
+            } else {
+              dist = r - ay;
+              nx = 0;
+              ny = Math.sign(qy);
+            }
+            let rx = 128, ry = 128;
+            if (dist >= 0 && dist < bevel) {
+              const u = clamp(1 - dist / bevel, 0, .992);
+              const up = Math.pow(u, 2.8);
+              const slope = Math.pow(u, 1.8) * Math.pow(Math.max(1 - up, 1e-4), 1 / 2.8 - 1);
+              const theta = Math.atan(slope);
+              const mag = Math.min(1, Math.tan(theta - Math.asin(Math.sin(theta) / 1.52)) * 1.15) * 124;
+              rx = Math.round(clamp(128 - nx * mag, 0, 255));
+              ry = Math.round(clamp(128 - ny * mag, 0, 255));
+            }
+            const o = (y * w + x) * 4;
+            d[o] = rx; d[o+1] = ry; d[o+2] = 128; d[o+3] = 255;
+          }
+        }
+        g.putImageData(img, 0, 0);
+        fe.setAttribute("href", c.toDataURL("image/png"));
+      }
+    }
+  }
+  for (const el of document.querySelectorAll(".glass")) {
+    el.addEventListener("pointermove", e => {
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty("--mx", (e.clientX - rect.left) + "px");
+      el.style.setProperty("--my", (e.clientY - rect.top) + "px");
+      el.style.setProperty("--glow", "1");
+    });
+    el.addEventListener("pointerleave", () => el.style.setProperty("--glow", "0"));
+  }
+}
+function cacheSample(img) {
+  sampleBuf = null;
+  const c = document.createElement("canvas");
+  if (typeof c.getContext !== "function") return;
+  const sw = 48, sh = 48;
+  c.width = sw; c.height = sh;
+  const g = c.getContext("2d");
+  if (!g || typeof g.getImageData !== "function") return;
+  try {
+    g.drawImage(img, 0, 0, sw, sh);
+    sampleBuf = {w: sw, h: sh, data: g.getImageData(0, 0, sw, sh).data};
+  } catch {}
+}
+function adaptGlass(v) {
+  if (!sampleBuf || typeof document.querySelectorAll !== "function") return;
+  const key = `${rec?.image_id}|${Math.round(v.x)}|${Math.round(v.y)}|${Math.round(v.w)}|${Math.round(v.h)}`;
+  if (key === glassKey) return;
+  glassKey = key;
+  const cr = canvas.getBoundingClientRect();
+  if (!cr || !cr.width || !cr.height) return;
+  const {w: sw, h: sh, data} = sampleBuf;
+  for (const el of document.querySelectorAll(".stage .glass")) {
+    if (el.hidden || el.id === "maskBar" || el.classList.contains("tip")) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    let sum = 0, sum2 = 0, n = 0;
+    for (let gy = 0; gy < 3; gy++) {
+      const py = r.top - cr.top + (gy + .5) * r.height / 3;
+      const ny = (py - v.y) / v.h;
+      for (let gx = 0; gx < 8; gx++) {
+        const px = r.left - cr.left + (gx + .5) * r.width / 8;
+        const nx = (px - v.x) / v.w;
+        let lum = .052; // #0d0d0e obsidian canvas mat
+        if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) {
+          const sx = Math.min(sw - 1, Math.max(0, Math.floor(nx * sw)));
+          const sy = Math.min(sh - 1, Math.max(0, Math.floor(ny * sh)));
+          const o = (sy * sw + sx) * 4;
+          lum = (.2126 * data[o] + .7152 * data[o+1] + .0722 * data[o+2]) / 255;
+        }
+        sum += lum; sum2 += lum * lum; n++;
+      }
+    }
+    const mean = sum / n, std = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+    const prev = glassState.get(el) === "light";
+    const light = prev ? mean >= .44 : mean > .58;
+    glassState.set(el, light ? "light" : "dark");
+    el.setAttribute("data-glass", light ? "light" : "dark");
+    const split = clamp((std - .09) / .20, 0, 1);
+    const veil = light ? (.60 + .18 * split) : (.44 + .20 * split);
+    el.style.setProperty("--veil", veil.toFixed(3));
+    if (el.id === "layers") {
+      const tip = document.querySelector(".stage-top .tip");
+      if (tip) {
+        tip.setAttribute("data-glass", light ? "light" : "dark");
+        tip.style.setProperty("--veil", veil.toFixed(3));
+      }
+    }
+  }
+}
 let dirty = false, revision = 0, saving, saveTimer, failure, busy = false, closed = false;
 const anns = () => rec?.annotations || [];
 const current = () => anns().find(a => a.ann_id === selected);
@@ -611,6 +776,8 @@ function loadImage() {
     if (serial !== loadId) return;
     if (img.naturalWidth !== rec.width || img.naturalHeight !== rec.height) return empty("图片尺寸与清单不符，请检查图片。");
     picture = img;
+    glassKey = "";
+    cacheSample(img);
     empty("");
     renderInspector();
     updateTools();
@@ -929,6 +1096,7 @@ function draw() {
   if (!picture || !width || !height) return;
   const v = view();
   ctx.drawImage(picture,v.x,v.y,v.w,v.h);
+  adaptGlass(v);
   const boxes = showHuman ? anns().map(a => drag?.id===a.ann_id && drag.box ? {...a,bbox_xyxy:drag.box} : a) : [];
   const errors = new Set(showHuman ? liveLint(boxes).errors.map(e => e.ann_id).filter(id => id!=null) : []);
   const occupied = [], modelLabels = [];
@@ -1766,6 +1934,7 @@ window.addEventListener("beforeunload",e => {
     e.returnValue = "";
   }
 });
+initLiquidGlass();
 start();
 </script>
 </body>
