@@ -89,8 +89,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-s
 footer{padding:4px 10px 9px;min-width:0}
 .status{margin:0 auto 6px;justify-content:space-between;font-size:12px;color:var(--dim)}
 .status button{padding:3px 6px}
-.dock,#maskBar{margin:auto;justify-content:center;flex-wrap:wrap;background:#17171a;border:1px solid rgba(255,255,255,.15);border-radius:12px;gap:3px;padding:5px;width:fit-content;box-shadow:0 2px 6.5px rgba(0,0,0,.36),0 11px 32px rgba(0,0,0,.34)}
-.dock button,#maskBar button{padding:6px;font-size:12px;gap:4px}
+.dock,#maskBar{margin:auto;justify-content:center;flex-wrap:wrap;background:#17171a;border:1px solid rgba(255,255,255,.15);border-radius:12px;gap:2px;padding:4px 5px;width:fit-content;box-shadow:0 2px 6.5px rgba(0,0,0,.36),0 11px 32px rgba(0,0,0,.34)}
+.dock button,#maskBar button{padding:4px 5px;font-size:11.5px;gap:3px}
 .dock button[aria-pressed=true]{color:var(--tool,var(--accent));background:#25252b;border-color:currentColor}
 .dock svg{color:var(--tool,currentColor)}
 #maskBar{margin-block:0 6px;border-color:#733e61;color:#ffd4ec;gap:6px;font-size:12px}
@@ -248,6 +248,7 @@ window.history.replaceState({}, "", window.location.pathname);
 const $ = id => document.getElementById(id);
 const canvas = $("photo"), ctx = canvas.getContext("2d"), modal = $("modal");
 const names = {body:"全身主体（含头）", head:"兽头", eye:"兽眼"};
+const shortNames = {body:"全身", head:"头", eye:"眼"};
 const colors = {body:"#22c55e", head:"#38bdf8", eye:"#f59e0b", mask:"#f472b6", hint:"#a855f7"};
 const tags = {
   kemono:"日系", kig:"面具系", realistic:"写实", western_toony:"欧美卡通", dragon_avian_other:"龙鸟异形", mixed:"混合",
@@ -257,11 +258,11 @@ const tags = {
 const flags = {t:["truncated","残头"], o:["occluded","遮挡"], b:["blurry","微糊"], s:["small","远小"]};
 const tools = [
   ["select","选择","V","M5 3l14 10-7 1-4 6z"],
-  ["body",names.body,"Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
+  ["body","全身(含头)","Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
   ["head",names.head,"W","M4 4l6 4h4l6-4v11l-8 6-8-6zM9 13h.1m5.9 0h.1"],
   ["eye",names.eye,"E","M2 12Q12-2 22 12Q12 26 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
   ["mask","路人打码","M","M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
-  ["negative","难负例","N"],["parent","切归属","Tab"],["delete","删除","Del"],["undo","撤销","Ctrl+Z"],["reset","复位视图","R"]
+  ["negative","难负例","N"],["parent","切归属","Tab"],["delete","删除","Del"],["undo","撤销","Ctrl+Z"],["reset","复位","R"]
 ];
 const filters = ["全部","待审自动标","未标","告警","已通过","已退回","难负例"];
 const reviews = {unreviewed:"未审核",draft_auto:"待审",approved:"已通过",rejected:"已退回"};
@@ -936,8 +937,11 @@ function draw() {
     if (label) {
       ctx.font = '600 11px "Microsoft YaHei UI",sans-serif';
       const length = Math.ceil(ctx.measureText(label).width)+12;
-      const top = y>=21 ? y-20 : Math.max(0,y+2);
       const left = clamp(x,0,Math.max(0,width-length));
+      const fallback = y>=21 ? y-20 : Math.max(0,y+2);
+      const top = [y-20,y+2,b+2,y-40,b+22].find(t =>
+        t>=0 && t+18<=height && !occupied.some(([l,ot,r,ob]) =>
+          left<r+2 && left+length+2>l && t<ob+2 && t+20>ot)) ?? fallback;
       occupied.push([left,top,left+length,top+18]);
       ctx.fillStyle = bad ? "#ef4444" : color;
       ctx.fillRect(left,top,length,18);
@@ -959,7 +963,7 @@ function draw() {
   }
   boxes.sort((a,b) => Number(a.ann_id===selected)-Number(b.ann_id===selected));
   for (const a of boxes) {
-    outline(a.bbox_xyxy,colors[a.category],`${names[a.category]} ${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
+    outline(a.bbox_xyxy,colors[a.category],`${shortNames[a.category]} #${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
   }
   regions().forEach((box,i) => outline(box,colors.mask,"待打码 "+(i+1),false,false,true));
   if (drag?.kind==="draw" && drag.box) outline(drag.box,colors[tool],null,false,false,true);
@@ -1200,12 +1204,13 @@ canvas.onwheel = e => {
   $("zoom").textContent = Math.round(zoom*100)+"%";
   paint();
 };
+canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
-  if (busy || !picture || drag || e.button>1) return;
+  if (busy || !picture || drag || e.button>2) return;
   e.preventDefault();
   canvas.focus({preventScroll:true});
   const px = localPoint(e), v = view(), start = normalized(px,v);
-  if (e.button===1 || space) {
+  if (e.button===1 || e.button===2 || space) {
     drag = {kind:"pan",origin:pan};
     cursor("grabbing");
   } else if (tool==="select") {
@@ -1216,10 +1221,10 @@ canvas.onpointerdown = e => {
     updateTools();
     paint();
     if (!a) return;
-    drag = {kind:corner?"resize":"move",id:selected,initial:a.bbox_xyxy,anchor:corner?.anchor};
+    drag = {kind:corner?"resize":"move",id:selected,initial:a.bbox_xyxy,anchor:corner?.anchor,moved:!!corner};
   } else {
     if (start.some(n => n<0 || n>1)) return;
-    drag = {kind:"draw"};
+    drag = {kind:"draw",span:[0,0]};
   }
   Object.assign(drag,{px,start,pointer:e.pointerId});
   canvas.setPointerCapture(e.pointerId);
@@ -1235,10 +1240,15 @@ canvas.onpointermove = e => {
   if (drag.kind==="pan") {
     pan = drag.origin.map((n,i) => n+px[i]-drag.px[i]);
   } else if (drag.kind==="move") {
+    if (!drag.moved) {
+      if (Math.hypot(px[0]-drag.px[0],px[1]-drag.px[1])<3) return;
+      drag.moved = true;
+    }
     const [x,y,u,b] = drag.initial;
     const dx = clamp(point[0]-drag.start[0],-x,1-u), dy = clamp(point[1]-drag.start[1],-y,1-b);
     drag.box = [x+dx,y+dy,u+dx,b+dy];
   } else {
+    if (drag.kind==="draw") drag.span = [Math.abs(px[0]-drag.px[0]),Math.abs(px[1]-drag.px[1])];
     drag.box = rect(drag.anchor || drag.start,point);
   }
   paint();
@@ -1256,10 +1266,11 @@ canvas.onlostpointercapture = canvas.onpointercancel = e => {
 canvas.onpointerup = e => {
   if (drag?.pointer!==e.pointerId) return;
   canvas.onpointermove(e);
-  const {kind,id,box,initial} = drag;
+  const {kind,id,box,initial,span} = drag;
   cancelDrag();
   if (!box || box[2]<=box[0] || box[3]<=box[1]) return;
   if (kind==="draw") {
+    if (!span || span[0]<4 || span[1]<4) return;
     if (tool==="mask") {
       if (regions().length>=64) return toast("每次最多 64 个区域，请先应用打码");
       pending.set(rec.image_id,[...regions(),box]);
@@ -1501,7 +1512,7 @@ function help() {
     ["Del / Backspace","删除选中框"],["Ctrl+Z","撤销标注或隐私确认，最多 30 步。打码单独撤销"],
     ["Ctrl+S","立即保存本图"],["A / ←　D / →","上一张 / 下一张，切图自动保存"],
     ["Enter","通过并跳到下一张"],["X","退回废片并跳到下一张，打包时自动排除"],
-    ["滚轮","以指针为中心缩放 50% 至 1000%"],["空格 + 拖动 / 中键","平移画布"],
+    ["滚轮","以指针为中心缩放 50% 至 1000%"],["空格 / 右键 / 中键拖动","平移画布"],
     ["R","复位视图至适合窗口"],["Esc","关闭弹窗、取消绘制或退出打码并清空待打码框"],["?","打开快捷键帮助"]
   ];
   for (const [key,text] of rows) grid.append(node("kbd",key),node("span",text));
@@ -1510,7 +1521,7 @@ function help() {
 const actions = {negative:chooseNegative,parent:cycleParent,delete:() => removeBox(selected),undo,reset:resetView};
 for (const [id,label,key,path] of tools) {
   const el = button(label,actions[id] || (() => setTool(id)));
-  el.title = `${label} (${key})`;
+  el.title = `${names[id] || label} (${key})`;
   if (path) el.prepend(icon(path));
   el.prepend(node("kbd",key));
   if (colors[id]) el.style.setProperty("--tool",colors[id]);
@@ -1563,9 +1574,24 @@ for (const [id,target,other] of [["showLeft","left","inspector"],["showRight","i
     $(target).classList.toggle("open");
   });
 }
+function resolveKey(e) {
+  const raw = typeof e.key === "string" ? e.key.toLowerCase() : "";
+  if (raw === "？") return "?";
+  if (raw && raw !== "process" && raw !== "unidentified" && raw !== "dead") return raw;
+  const code = e.code || "";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (code === "Backquote") return "`";
+  if (code === "Space") return " ";
+  if (code === "Slash" && e.shiftKey) return "?";
+  if (["Enter","Escape","Tab","Backspace","Delete","ArrowLeft","ArrowRight"].includes(code)) return code.toLowerCase();
+  return raw;
+}
 window.addEventListener("keydown",e => {
-  if (e.isComposing || closed) return;
-  const key = e.key.toLowerCase();
+  if (closed) return;
+  const input = e.target?.isContentEditable || e.target?.matches?.("input,select,textarea");
+  if (e.isComposing && input) return;
+  const key = resolveKey(e);
   const command = e.ctrlKey || e.metaKey;
   if (command && key==="s") e.preventDefault();
   if (busy) {
@@ -1593,7 +1619,6 @@ window.addEventListener("keydown",e => {
     return;
   }
   if (e.altKey || !state) return;
-  const input = e.target.isContentEditable || e.target.matches?.("input,select,textarea");
   const maskControl = tool==="mask" && (e.target===$("mode") || e.target===$("strength"));
   const switchTool = !command && ["m","v","q","w","e"].includes(key);
   if (input && !(maskControl && switchTool) && !(command && key==="s")) return;
@@ -1612,7 +1637,7 @@ window.addEventListener("keydown",e => {
   }
   if (key==="?") return help();
   if (!rec) return;
-  if (e.target.closest?.("button") && (key===" " || key==="enter")) return;
+  if (e.target?.closest?.("button") && (key===" " || key==="enter")) return;
   const allModels = e.code === "Backquote" || e.key === "`" || e.key === "~" || e.key === "·";
   const model = models().find(m => m.key===key);
   if (allModels || key==="1" || model) {
@@ -1653,7 +1678,7 @@ window.addEventListener("keydown",e => {
   }
 });
 window.addEventListener("keyup",e => {
-  if (e.key===" ") { space = false; cursor(); }
+  if (e.key===" " || e.code==="Space") { space = false; cursor(); }
 });
 window.addEventListener("blur",() => {
   space = false;

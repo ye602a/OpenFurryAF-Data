@@ -1347,6 +1347,55 @@ function checkFamily(boxes){
                 if proc.poll() is None:
                     proc.kill()
 
+    def test_ui_ime_shortcuts_deadzone_and_right_pan(self):
+        self.run_ui(r"""
+  // Chinese IME sends key='Process' or isComposing=true on focused canvas.
+  const fire = (opts) => {
+    let prevented = false;
+    listeners.keydown({target:canvas, ctrlKey:false, repeat:false, preventDefault(){prevented=true;}, ...opts});
+    return prevented;
+  };
+  check.ok(fire({key:"Process", code:"KeyW"}));
+  check.equal(tool, "head");
+  check.ok(fire({key:"Process", code:"Digit1", isComposing:true}));
+  check.equal(showHuman, false);
+  check.equal(tool, "select");
+  check.ok(fire({key:"Process", code:"Digit1", isComposing:true}));
+  check.equal(showHuman, true);
+  check.ok(fire({key:"\u00b7", code:"Backquote", isComposing:true}));
+  check.equal(visibleModels.size, 0);
+  check.ok(fire({key:"\u00b7", code:"Backquote", isComposing:true}));
+  check.equal(visibleModels.size, 1);
+  // Real text inputs still honor isComposing and ignore canvas shortcuts.
+  check.ok(fire({key:"Process", code:"KeyW"}));
+  check.equal(tool, "head");
+  check.equal(fire({key:"Process", code:"KeyQ", isComposing:true, target:new Element("input")}), false);
+  check.equal(tool, "head");
+  // Accidental 2px click-jitter in draw mode must NOT spawn a tiny garbage box.
+  const beforeCount = anns().length;
+  const v = view();
+  const [sx, sy] = screen([.5, .5], v);
+  canvas.onpointerdown({button:0, pointerId:1, clientX:sx, clientY:sy, preventDefault(){}});
+  canvas.onpointermove({button:0, pointerId:1, clientX:sx+2, clientY:sy+2, preventDefault(){}});
+  canvas.onpointerup({button:0, pointerId:1, clientX:sx+2, clientY:sy+2, preventDefault(){}});
+  check.equal(anns().length, beforeCount);
+  // Accidental 2px click-jitter in select mode must NOT move box or push undo history.
+  setTool("select");
+  const orig = [...anns()[0].bbox_xyxy];
+  const [hx, hy] = screen([.4, .4], v);
+  canvas.onpointerdown({button:0, pointerId:2, clientX:hx, clientY:hy, preventDefault(){}});
+  canvas.onpointermove({button:0, pointerId:2, clientX:hx+2, clientY:hy+1, preventDefault(){}});
+  canvas.onpointerup({button:0, pointerId:2, clientX:hx+2, clientY:hy+1, preventDefault(){}});
+  check.deepEqual(anns()[0].bbox_xyxy, orig);
+  check.equal(historyForImage().length, 0);
+  // Right-click drag pans the canvas cleanly.
+  const panBefore = [...pan];
+  canvas.onpointerdown({button:2, pointerId:3, clientX:200, clientY:200, preventDefault(){}});
+  canvas.onpointermove({button:2, pointerId:3, clientX:240, clientY:225, preventDefault(){}});
+  canvas.onpointerup({button:2, pointerId:3, clientX:240, clientY:225, preventDefault(){}});
+  check.deepEqual(pan, [panBefore[0]+40, panBefore[1]+25]);
+""")
+
 
 if __name__ == "__main__":
     unittest.main()
