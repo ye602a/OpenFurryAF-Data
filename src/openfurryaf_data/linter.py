@@ -13,12 +13,12 @@ from PIL import Image, ImageDraw
 
 from .contracts import (
     ALLOWED_CATEGORIES, ALLOWED_CONSENT_TIERS, ALLOWED_LABEL_SOURCES, ALLOWED_NEG_CATEGORIES,
-    ALLOWED_REVIEW_STATUSES,
+    ALLOWED_PRIVACY_STATUSES, ALLOWED_REVIEW_STATUSES,
     ALLOWED_SAMPLE_TYPES, ALLOWED_SCENE_TAGS, ALLOWED_SPLITS, ALLOWED_STYLE_TAGS,
     RE_CLUSTER_ID, RE_CONSENT_REF_HASH, RE_FILE_NAME, RE_IMAGE_ID, RE_SHA256,
     RE_SHOOT_ID, SCHEMA_VERSION, atomic_write_bytes, check_output_dir, compute_sha256_file,
     ensure_within_root, infer_orientation, is_finite_number as _finite, load_bucket_policy,
-    read_jsonl, validate_portable_filename,
+    l2_needs_review, privacy_conflict, read_jsonl, validate_portable_filename,
 )
 from .errors import PathSafetyError, SchemaValidationError
 
@@ -27,7 +27,7 @@ _REQUIRED = {
     "shoot_id", "consent_tier", "sample_type", "scene_tags", "annotations",
 }
 _OPTIONAL = {
-    "consent_ref_hash", "privacy_scrubbed", "max_edge_px", "neg_category", "style_tags",
+    "consent_ref_hash", "privacy_scrubbed", "privacy_status", "max_edge_px", "neg_category", "style_tags",
     "split", "identity_cluster_ids", "sample_weight", "review_status", "label_source",
 }
 _ANN_REQUIRED = {"ann_id", "instance_id", "category", "bbox_xyxy"}
@@ -107,12 +107,13 @@ def _check_fields(rec: Record, error, warn, require_positive: bool, strict_l2: b
     if weight is not None and (not _finite(weight) or not 0 < weight <= 10):
         error("WEIGHT", "sample_weight 必须在 (0,10] 内或为 null。")
     for key, allowed in (("consent_tier", ALLOWED_CONSENT_TIERS),
+                         ("privacy_status", ALLOWED_PRIVACY_STATUSES),
                          ("sample_type", ALLOWED_SAMPLE_TYPES), ("split", ALLOWED_SPLITS),
                          ("review_status", ALLOWED_REVIEW_STATUSES), ("label_source", ALLOWED_LABEL_SOURCES)):
         if key in ("review_status", "label_source") and key not in rec:
             continue
         value = rec.get(key)
-        if key == "split" and value is None:
+        if key in ("split", "privacy_status") and value is None:
             continue
         if not isinstance(value, str) or value not in allowed:
             error("INVALID_ENUM", f"{key} 枚举无效。")
@@ -127,8 +128,9 @@ def _check_fields(rec: Record, error, warn, require_positive: bool, strict_l2: b
             error("INVALID_LIST", f"{key} 必须符合枚举或格式约束且无重复。")
     if not isinstance(rec.get("privacy_scrubbed", False), bool):
         error("PRIVACY_TYPE", "privacy_scrubbed 必须是布尔值。")
-    if (strict_l2 and rec.get("consent_tier") == "L2_public_scrubbed"
-            and rec.get("privacy_scrubbed") is not True):
+    if privacy_conflict(rec):
+        error("PRIVACY_CONFLICT", "privacy_scrubbed 与 privacy_status 冲突。")
+    if strict_l2 and l2_needs_review(rec):
         error("L2_UNSCRUBBED", "L2 图片尚未确认路人隐私脱敏。")
     neg = rec.get("neg_category")
     if rec.get("sample_type") == "hard_negative":
@@ -150,7 +152,8 @@ def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
         return
     by_id = {}
     head_instances = set()
-    bodies, heads = [], []
+    body_instances = set()
+    bodies, head_by_instance = [], {}
     for index, ann in enumerate(annotations):
         if not isinstance(ann, dict):
             error("ANNOTATION_TYPE", f"annotations[{index}] 必须为对象。")
@@ -174,6 +177,10 @@ def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
             if instance in head_instances:
                 error("DUPLICATE_HEAD_INSTANCE", "同一角色编号不能绑定多个头框。", aid)
             head_instances.add(instance)
+        if category == "body" and _positive_id(instance):
+            if instance in body_instances:
+                error("DUPLICATE_BODY_INSTANCE", "同一角色编号不能绑定多个身体框。", aid)
+            body_instances.add(instance)
         if not isinstance(category, str) or category not in ALLOWED_CATEGORIES:
             error("CATEGORY", "category 必须为 body、head 或 eye。", aid)
         for flag in sorted(_FLAGS.intersection(ann)):
@@ -186,8 +193,8 @@ def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
         x1, y1, x2, y2 = box
         if category == "body":
             bodies.append(ann)
-        elif category == "head":
-            heads.append(ann)
+        elif category == "head" and _positive_id(instance):
+            head_by_instance.setdefault(instance, ann)
         dx, dy = x2 - x1, y2 - y1
         if (min(dx, dy) + 1e-15 < bounds["min_box_side_norm"]
                 or dx * dy + 1e-15 < bounds["min_box_area_norm"]):
@@ -195,17 +202,22 @@ def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
         if category == "head" and min(x1, y1, 1-x2, 1-y2) < .02 and ann.get("truncated") is not True:
             warn("BORDER_HEAD", "头框贴边，请检查 truncated 标记。", aid)
 
+    unlinked_heads = [head for iid, head in head_by_instance.items() if iid not in body_instances]
     for body in bodies:
         left, top, right, _ = body["bbox_xyxy"]
-        for head in heads:
+        instance = body.get("instance_id")
+        own_head = head_by_instance.get(instance) if _positive_id(instance) else None
+        for head in [own_head] if own_head is not None else unlinked_heads:
             x1, y1, x2, y2 = head["bbox_xyxy"]
-            same = (_positive_id(body.get("instance_id"))
-                    and body["instance_id"] == head.get("instance_id"))
-            overlap = min(right, x2) - max(left, x1)
-            if (top > y1 + .30 * (y2 - y1)
-                    and (same or overlap >= .5 * min(right - left, x2 - x1))):
-                warn("BODY_EXCLUDES_HEAD", "全身主体 Body 未包住兽头 Head，建议从头顶完整框住全身主体。",
-                     body.get("ann_id"))
+            if top <= y1 + .30 * (y2 - y1):
+                continue
+            if own_head is None:
+                overlap = min(right, x2) - max(left, x1)
+                if overlap < .5 * min(right - left, x2 - x1) or top > y2 + .15 * (y2 - y1):
+                    continue
+            warn("BODY_EXCLUDES_HEAD", "全身主体 Body 未包住兽头 Head，建议从头顶完整框住全身主体。",
+                 body.get("ann_id"))
+            break
 
     counts = Counter()
     for ann in annotations:

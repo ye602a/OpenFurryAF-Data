@@ -18,6 +18,7 @@ from .errors import PathSafetyError, SchemaValidationError
 SCHEMA_VERSION = "0.1"
 
 ALLOWED_CONSENT_TIERS = frozenset({"L1_dual_consent", "L2_public_scrubbed"})
+ALLOWED_PRIVACY_STATUSES = frozenset({"unchecked", "no_bystander", "scrubbed"})
 ALLOWED_SAMPLE_TYPES = frozenset({"positive", "hard_negative"})
 ALLOWED_ORIENTATIONS = frozenset({"landscape", "portrait", "square"})
 ALLOWED_CATEGORIES = frozenset({"body", "head", "eye"})
@@ -232,6 +233,16 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             )
         records.append(item)
     return records
+
+
+def privacy_conflict(record: dict[str, Any]) -> bool:
+    status = record.get("privacy_status")
+    return status is not None and (status == "scrubbed") != (record.get("privacy_scrubbed") is True)
+
+
+def l2_needs_review(record: dict[str, Any]) -> bool:
+    return (record.get("consent_tier") == "L2_public_scrubbed"
+            and record.get("privacy_scrubbed") is not True and record.get("privacy_status") != "no_bystander")
 
 
 def exclude_rejected(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:

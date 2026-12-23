@@ -166,6 +166,47 @@ class ProviderAndSplitTests(unittest.TestCase):
                             lock_eval_shoots=["shoot_000000"])
         self.assertEqual(self.output.read_bytes(), expected)
 
+    def test_crowd_bridge_does_not_join_thirty_shoots_or_bypass_shoot_lock(self):
+        ids = [f"anon_c{i:04d}" for i in range(30)]
+        crowd = _record(31, 31) | {"identity_cluster_ids": ids}
+        solos = [_record(i, i) | {"identity_cluster_ids": [cid]} for i, cid in enumerate(ids)]
+        records = [crowd, _record(32, 31, False), *solos]
+        write_jsonl_atomic(self.source, records)
+        opts = dict(lock_eval_shoots=[crowd["shoot_id"]], eval_ratio=0, val_ratio=.2)
+        result = run_split_dedup(self.source, self.output, **opts)
+        check = result["leakage_check"]
+        self.assertEqual(check["crowd_bridge_images_ignored"], 1)
+        self.assertEqual(check["crowd_cluster_overlap"], ids)
+        self.assertEqual(check["cluster_overlap"], [])
+        self.assertEqual(check["shoot_overlap"], [])
+        self.assertTrue(all(result["split_counts"].values()))
+        self.assertEqual(result["split_counts"]["community_eval"], 2)
+        for threshold in (0, 31):
+            with self.assertRaises(PolicyViolationError):
+                run_split_dedup(self.source, self.output, crowd_cluster_threshold=threshold, **opts)
+        records.append(_record(33, 31) | {"identity_cluster_ids": ids[:4]})
+        write_jsonl_atomic(self.source, records)
+        with self.assertRaises(PolicyViolationError):
+            run_split_dedup(self.source, self.output, **opts)
+
+    def test_crowd_threshold_and_mean_subject_weight(self):
+        ids = [f"anon_c{i:04d}" for i in range(30)]
+        records = [_record(i, 1) | {"identity_cluster_ids": ids[:1]} for i in range(24)]
+        records.append(_record(24, 1) | {"identity_cluster_ids": ids})
+        records.append(_record(25, 1) | {"identity_cluster_ids": ["anon_c0030"]})
+        write_jsonl_atomic(self.source, records)
+        for threshold in (-1, True, 1.5, None):
+            with self.subTest(threshold=threshold), self.assertRaises(PolicyViolationError):
+                run_split_dedup(self.source, self.output, crowd_cluster_threshold=threshold)
+        for threshold, ignored in ((0, 0), (30, 1)):
+            report = run_split_dedup(self.source, self.output, crowd_cluster_threshold=threshold)
+            self.assertEqual(report["leakage_check"]["crowd_bridge_images_ignored"], ignored)
+            self.assertEqual(report["leakage_check"]["crowd_cluster_overlap"], [])
+            weights = [r["sample_weight"] for r in read_jsonl(self.output)]
+            self.assertAlmostEqual(np.mean(weights), 1.)
+            self.assertAlmostEqual(weights[0] / weights[-1], .35)
+            self.assertAlmostEqual(weights[-2] / weights[-1], (.35 + 29) / 30)
+
     def test_frequency_floor_and_renormalization(self):
         records = [_record(i, i) for i in range(27)] + [_record(27, 0, False)]
         vectors = np.eye(3)[[0] * 24 + [1, 1, 2]]

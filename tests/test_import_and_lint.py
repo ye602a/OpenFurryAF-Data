@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from itertools import permutations
 from pathlib import Path
 
 from PIL import Image
@@ -109,7 +110,7 @@ class ImportTests(Fixtures):
         self.assertEqual(eye["instance_id"], body["instance_id"])
         self.assertEqual(body["bbox_xyxy"], [0, 0, 1, 1])
         classes = self.labels / "classes.txt"
-        classes.write_text("head\neye\n", encoding="utf-8-sig")
+        classes.write_text("\nhead\n \t\neye\n\n", encoding="utf-8-sig")
         path.write_text("0 .18 .5 .4 .5\n1 .2 .6 .05 .1\n", encoding="utf-8")
         import_yolo(self.raw, self.labels, self.output, classes_path=classes,
                     label_source="auto_model", review_status="approved")
@@ -135,7 +136,7 @@ class ImportTests(Fixtures):
             with self.assertRaises(SchemaValidationError):
                 import_yolo(self.raw, self.labels, self.output, **{key: "invalid"})
         classes = self.root / "classes.txt"
-        for names in ("head\nHEAD", "unknown", "", "eye\n\nhead"):
+        for names in ("head\nHEAD", "unknown", "", " \n\t\n"):
             classes.write_text(names, encoding="utf-8")
             with self.assertRaises(SchemaValidationError):
                 import_yolo(self.raw, self.labels, self.output, classes_path=classes)
@@ -150,6 +151,22 @@ class ImportTests(Fixtures):
             self.skipTest(str(exc))
         with self.assertRaises(PathSafetyError):
             import_yolo(self.raw, self.labels, self.output)
+
+    def test_xany_unordered_rectangle_and_null_flags(self):
+        points = [[480, 300], [80, 40], [80, 300], [480, 40]]
+        shape = rectangle("head", points) | {"flags": None}
+        for corners in permutations(points):
+            with self.subTest(corners=corners):
+                self.label("wide", [shape | {"points": corners}])
+                self.run_xany()
+                self.assertEqual(read_jsonl(self.output)[0]["annotations"][0]["bbox_xyxy"], [.1, .1, .6, .75])
+        for change in ({"flags": []}, {"points": points[:3]}, {"points": points[:3] + [points[0]]},
+                       {"points": [[100, 10], [200, 110], [100, 210], [0, 110]]},
+                       {"points": points[:3] + [[480, float("nan")]]},
+                       {"points": points[:3] + [[480, True]]}, {"points": points[:3] + [[480]]}):
+            self.label("wide", [shape | change])
+            with self.subTest(change=change), self.assertRaises(SchemaValidationError):
+                self.run_xany()
 
     def test_xany_groups_and_truncated_head(self):
         write_jsonl_atomic(self.raw, [self.wide, self.tall])
@@ -192,6 +209,20 @@ class ImportTests(Fixtures):
         self.assertEqual(other["instance_id"], 7)
         self.assertTrue(tall["annotations"][0]["truncated"])
         self.assertTrue(lint_manifest(self.output, images_dir=self.images)["ok"])
+
+    def test_coco_null_attributes_and_nested_ids(self):
+        eye, head, other, body = self.coco["annotations"]
+        eye["parent_ann_id"] = None  # Nested zero refers to one of two overlapping heads.
+        head.update(instance_id=None, attributes={"instance_id": 9})
+        other.update(instance_id=None, attributes={"instance_id": None, "group_id": 7})
+        body.update(attributes=None)
+        self.run_coco()
+        linked, first, second, _ = read_jsonl(self.output)[0]["annotations"]
+        self.assertEqual(linked["parent_ann_id"], first["ann_id"])
+        self.assertEqual((first["instance_id"], second["instance_id"]), (9, 7))
+        body["attributes"] = []
+        with self.assertRaises(SchemaValidationError):
+            self.run_coco()
 
     def test_coco_image_local_parent_ids_and_top_level_flags(self):
         write_jsonl_atomic(self.raw, [self.wide, self.tall])
@@ -338,6 +369,43 @@ class LintTests(Fixtures):
             self.assertTrue(result["ok"])
             self.assertEqual([(w["code"], w["ann_id"]) for w in result["warnings"]],
                              [("BODY_EXCLUDES_HEAD", 2)] if expected else [])
+
+    def test_multirow_linked_and_unlinked_heads(self):
+        anns = []
+        for i in range(30):
+            x, y = .04 + (i % 10) * .09, .05 + (i // 10) * .3
+            anns.extend([annotation(2*i+1, "body", [x, y, x+.08, y+.28], instance=i+1),
+                         annotation(2*i+2, "head", [x, y, x+.08, y+.08], instance=i+1)])
+        result = self.lint(self.wide | {"annotations": anns})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["warnings"], [])
+        body = annotation(3, "body", [.2, .62, .6, .95], instance=3)
+        other = self.head | {"ann_id": 2, "instance_id": 2}
+        own = annotation(4, "head", [.2, .63, .6, .8], instance=3)
+        linked = annotation(5, "body", [.2, .1, .6, .8])
+        far = annotation(6, "head", [.2, .05, .6, .2])
+        for boxes, count in (([body, self.head, other], 1), ([body, own, self.head], 0),
+                             ([body, self.head, linked], 0), ([body, far], 0)):
+            report = self.lint(self.wide | {"annotations": boxes})
+            self.assertTrue(report["ok"])
+            self.assertEqual([(w["code"], w["ann_id"]) for w in report["warnings"]],
+                             [("BODY_EXCLUDES_HEAD", 3)] * count)
+        self.check_failure("DUPLICATE_BODY_INSTANCE", self.wide | {
+            "annotations": [body, body | {"ann_id": 6}]})
+
+    def test_l2_privacy_status_and_legacy_boolean(self):
+        rec = self.wide | {"consent_tier": "L2_public_scrubbed", "annotations": [self.head]}
+        for status in ("other", [], 1):
+            self.check_failure("INVALID_ENUM", rec | {"privacy_status": status})
+        for flag, status in ((True, "unchecked"), (True, "no_bystander"), (False, "scrubbed")):
+            self.check_failure("PRIVACY_CONFLICT", rec | {"privacy_scrubbed": flag, "privacy_status": status})
+        self.check_failure("PRIVACY_CONFLICT", rec | {"privacy_status": "scrubbed"})
+        for fields in ({}, {"privacy_status": None}, {"privacy_status": "unchecked"}):
+            self.assertTrue(self.lint(rec | fields)["ok"])
+            self.check_failure("L2_UNSCRUBBED", rec | fields, strict_l2_scrubbed=True)
+        for flag, status in ((False, "no_bystander"), (True, "scrubbed"), (True, None)):
+            result = self.lint(rec | {"privacy_status": status, "privacy_scrubbed": flag}, strict_l2_scrubbed=True)
+            self.assertTrue(result["ok"])
 
     def test_nonfinite_boxes(self):
         for value in (float("nan"), float("inf"), -float("inf")):

@@ -211,6 +211,41 @@ class ExportTests(unittest.TestCase):
             export_dataset(self.source, self.images, self.out, class_profile=profile)
             self.assertEqual(before, Path(report["release_sha256_path"]).read_bytes())
 
+    def test_skip_body_only_keeps_negatives_and_omits_empty_splits(self):
+        first, negative, last = self.records
+        for rec in (first, last):
+            rec["annotations"] = rec["annotations"][:1]
+        write_jsonl_atomic(self.source, self.records)
+        with self.assertRaises(SchemaValidationError) as caught:
+            export_dataset(self.source, self.images, self.out, class_profile="head_eye")
+        self.assertIn("--skip-empty-profile-positives", caught.exception.hint)
+        self.assertFalse(self.out.exists())
+        opts = dict(class_profile="head_eye", skip_empty_profile_positives=True)
+        for fmt in ("yolo", "coco"):
+            report = export_dataset(self.source, self.images, self.out, export_format=fmt, **opts)
+            self.assertEqual(report["skipped_empty_profile_positives"], 2)
+            self.assertEqual(report["exported_images"], 1)
+            self.assertEqual(report["split_counts"], {"train": 1})
+            self.assertFalse((self.out / "images/community_eval").exists())
+            self.assertEqual([p.name for p in (self.out / "images/train").iterdir()], [negative["file_name"]])
+            if fmt == "yolo":
+                self.assertNotIn("test:", (self.out / "dataset.yaml").read_text())
+                self.assertNotIn(first["image_id"], (self.out / "sample_weights.tsv").read_text())
+                labels = self.out / "labels/train"
+                self.assertFalse((labels / "sample_0000.txt").exists())
+                self.assertEqual((labels / "sample_0001.txt").read_bytes(), b"")
+            else:
+                self.assertFalse((self.out / "annotations/instances_community_eval.json").exists())
+                data = json.loads((self.out / "annotations/instances_train.json").read_text())
+                image, = data["images"]
+                self.assertEqual((image["id"], image["image_id"]), (1, negative["image_id"]))
+                self.assertEqual(data["annotations"], [])
+            self._check_release()
+        write_jsonl_atomic(self.source, [last])
+        with self.assertRaisesRegex(SchemaValidationError, "所选类别配置下没有可导出的图片"):
+            export_dataset(self.source, self.images, self.out, **opts)
+        self._check_release()
+
     def test_coco_round_trip_attributes_and_subset(self):
         for profile in ("full", "head_eye"):
             export_dataset(self.source, self.images, self.out, export_format="coco",

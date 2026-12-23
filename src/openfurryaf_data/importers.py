@@ -44,12 +44,31 @@ def _category(value: Any) -> str:
 
 
 def _flags(data: Any) -> Record:
+    if data is None:
+        return {}
     if not isinstance(data, dict):
         raise SchemaValidationError("flags 或 attributes 必须为对象。")
     flags = {key: data[key] for key in _FLAGS if key in data}
     if not all(isinstance(v, bool) for v in flags.values()):
         raise SchemaValidationError("标注属性必须为布尔值。")
     return flags
+
+
+def _annotation_fields(item: Record) -> tuple[int | None, int | None, Record]:
+    """Read grouping and flags identically for COCO import and Studio overlays."""
+    attrs = item.get("attributes")
+    if attrs is None:
+        attrs = {}
+    flags = _flags(attrs) | _flags(item)
+    instance = item.get("instance_id")
+    if instance is None:
+        instance = attrs.get("instance_id")
+    if instance is None:
+        instance = attrs.get("group_id")
+    parent = item.get("parent_ann_id")
+    if parent is None:
+        parent = attrs.get("parent_ann_id")
+    return parent, instance, flags
 
 
 def _box(rec: Record, coords: list, *, coco: bool) -> list[float]:
@@ -208,13 +227,21 @@ def _xany(path: Path, rec: Record, name: str) -> list[Record]:
     for index, shape in enumerate(_objects(data, "shapes"), 1):
         points = shape.get("points")
         if (shape.get("shape_type") != "rectangle" or not isinstance(points, list)
-                or len(points) != 2 or not all(isinstance(p, list) and len(p) == 2 for p in points)):
-            raise SchemaValidationError(f"{rec['image_id']} 只支持两个角点的 rectangle。")
+                or len(points) not in (2, 4)
+                or not all(isinstance(p, list) and len(p) == 2 and all(map(_finite, p)) for p in points)):
+            raise SchemaValidationError(f"{rec['image_id']} rectangle 必须包含两个或四个有效角点。")
+        xs, ys = zip(*points)
+        left, top, right, bottom = min(xs), min(ys), max(xs), max(ys)
+        if len(points) == 4 and (
+            len(set(xs)) != 2 or len(set(ys)) != 2
+            or set(zip(xs, ys)) != {(left, top), (left, bottom), (right, top), (right, bottom)}
+        ):
+            raise SchemaValidationError(f"{rec['image_id']} rectangle 的四个角点必须组成轴对齐矩形。")
         anns.append({
             "ann_id": index, "instance_id": shape.get("group_id"),
             "category": _category(shape.get("label")),
-            "bbox_xyxy": _box(rec, points[0] + points[1], coco=False),
-            **_flags(shape.get("flags", {})),
+            "bbox_xyxy": _box(rec, [left, top, right, bottom], coco=False),
+            **_flags(shape.get("flags")),
         })
     return anns
 
@@ -229,7 +256,7 @@ def _lines(path: Path) -> list[str]:
 def _classes(path: Path | None) -> list[str]:
     if path is None:
         return ["body", "head", "eye"]
-    names = [_category(line) for line in _lines(path)]
+    names = [_category(line) for line in _lines(path) if line.strip()]
     if not names or len(names) != len(set(names)):
         raise SchemaValidationError("YOLO 类别表不能为空或包含重复类别。")
     return names
@@ -320,9 +347,7 @@ def _coco(coco_json_path: Path, sources: dict[str, Record], *, intake: bool) -> 
         box = item.get("bbox")
         if not isinstance(box, list):
             raise SchemaValidationError("缺少 COCO bbox 数组。")
-        attrs = item.get("attributes", {})
-        flags = _flags(attrs) | _flags(item)
-        parent = item.get("parent_ann_id", attrs.get("parent_ann_id"))
+        parent, instance, flags = _annotation_fields(item)
         if parent is not None:
             parent = _external_id(parent)
             if parent not in local_ids[iid]:
@@ -330,7 +355,7 @@ def _coco(coco_json_path: Path, sources: dict[str, Record], *, intake: bool) -> 
             parent = parent or zero_ids[iid]
         groups[iid].append({
             "ann_id": item.get("ann_id", aid) or zero_ids[iid], "category": categories[cid],
-            "instance_id": item.get("instance_id", attrs.get("instance_id", attrs.get("group_id"))),
+            "instance_id": instance,
             "parent_ann_id": parent, "bbox_xyxy": _box(mapped[iid], box, coco=True), **flags,
         })
     for iid, rec in mapped.items():

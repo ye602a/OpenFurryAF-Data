@@ -18,15 +18,16 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from PIL import Image, ImageFilter
 
 from .contracts import (
-    ALLOWED_CATEGORIES, ALLOWED_LABEL_SOURCES, ALLOWED_NEG_CATEGORIES, ALLOWED_REVIEW_STATUSES,
+    ALLOWED_CATEGORIES, ALLOWED_LABEL_SOURCES, ALLOWED_NEG_CATEGORIES,
+    ALLOWED_PRIVACY_STATUSES, ALLOWED_REVIEW_STATUSES,
     ALLOWED_SAMPLE_TYPES, ALLOWED_SCENE_TAGS,
     ALLOWED_STYLE_TAGS, RE_IMAGE_ID, atomic_write_bytes, canonical_json_dumps, check_output_dir,
     compute_sha256_bytes, compute_sha256_file, ensure_within_root, exclude_rejected, is_finite_number, read_jsonl,
-    validate_portable_filename, write_jsonl_atomic,
+    l2_needs_review, privacy_conflict, validate_portable_filename, write_jsonl_atomic,
 )
 from .errors import ImageIntegrityError, OfaError, PathSafetyError, SchemaValidationError
 from .importers import (
-    _bind, _category, _classes, _dimensions, _external_id, _flags, _index, _json, _objects, _yolo,
+    _annotation_fields, _bind, _category, _classes, _dimensions, _external_id, _index, _json, _objects, _yolo,
 )
 from .linter import _check_annotations, _policy, _validate_records
 from .provider_spi import load_qc_hints_jsonl, valid_bbox
@@ -75,7 +76,8 @@ _TAXONOMY = {
         {"id": "distant_wide", "label": "远景广角"},
     ],
 }
-_EDITABLE = {"sample_type", "neg_category", "style_tags", "scene_tags", "privacy_scrubbed", "annotations", "review_status"}
+_PRIVACY_FIELDS = {"privacy_scrubbed", "privacy_status"}
+_EDITABLE = {"sample_type", "neg_category", "style_tags", "scene_tags", "annotations", "review_status"} | _PRIVACY_FIELDS
 _FLAGS = {"occluded", "truncated", "small", "blurry"}
 
 
@@ -95,7 +97,7 @@ def _enum(value, allowed):
     return isinstance(value, str) and value in allowed
 
 
-def _validate_edit(data):
+def _validate_edit(data, record=None):
     _fields(data, _EDITABLE | {"image_id", "label_source"})
     if "label_source" in data and (not {"annotations", "review_status"} <= data.keys()
                                    or not _enum(data["label_source"], ALLOWED_LABEL_SOURCES)):
@@ -108,7 +110,14 @@ def _validate_edit(data):
         raise SchemaValidationError("样本类型无效。")
     if data.get("neg_category") is not None and not _enum(data["neg_category"], ALLOWED_NEG_CATEGORIES):
         raise SchemaValidationError("困难负样本分类无效。")
-    _flag(data, "privacy_scrubbed")
+    # Partial saves must agree with the privacy field already on disk.
+    merged = (record or {}) | data
+    _flag(merged, "privacy_scrubbed")
+    status = merged.get("privacy_status")
+    if status is not None and not _enum(status, ALLOWED_PRIVACY_STATUSES):
+        raise SchemaValidationError("隐私复核状态无效。")
+    if privacy_conflict(merged):
+        raise SchemaValidationError("隐私复核状态与打码标记不一致。")
     for name, values in (("style_tags", ALLOWED_STYLE_TAGS), ("scene_tags", ALLOWED_SCENE_TAGS)):
         tags = data.get(name, [])
         if (not isinstance(tags, list) or any(not _enum(tag, values) for tag in tags)
@@ -162,8 +171,7 @@ def _live_lint(records, bounds):
         "portrait_count": portraits, "portrait_share": portraits / len(records) if records else 0,
         "error_records": sum(bool(v["errors"]) for v in issues.values()),
         "warning_records": sum(bool(v["warnings"]) for v in issues.values()),
-        "l2_unreviewed": sum(r.get("consent_tier") == "L2_public_scrubbed"
-                             and r.get("privacy_scrubbed") is not True for r in records),
+        "l2_unreviewed": sum(map(l2_needs_review, records)),
     }
     return issues, summary
 
@@ -266,14 +274,12 @@ def _overlay_links(key, rows, boxes, bounds):
     """Validate per-image links before offering replacement. Keep only editable fields."""
     labels = []
     for item, box in zip(rows, boxes, strict=True):
-        attrs = item.get("attributes", {})
-        flags = _flags(attrs) | _flags(item)
+        parent, instance, flags = _annotation_fields(item)
         if flags:
             box["fields"] = flags
         labels.append({
             "ann_id": item.get("ann_id", item.get("id")),
-            "parent_ann_id": item.get("parent_ann_id", attrs.get("parent_ann_id")),
-            "instance_id": item.get("instance_id", attrs.get("instance_id", attrs.get("group_id"))),
+            "parent_ann_id": parent, "instance_id": instance,
             "category": box["category"], "bbox_xyxy": box["bbox_xyxy"], **flags,
         })
     if not any(a["parent_ann_id"] is not None or a["instance_id"] is not None for a in labels):
@@ -296,9 +302,6 @@ def _overlay_links(key, rows, boxes, bounds):
 
     notes = _bind({"image_id": key}, labels, bounds["eye_in_head_expansion_ratio"], strict_ambiguous=False)
     _validate_edit({"annotations": labels})
-    bodies = [a["instance_id"] for a in labels if a["category"] == "body"]
-    if len(bodies) != len(set(bodies)):
-        raise SchemaValidationError("同一角色具有多个身体框。")
     # An ambiguous eye may enter a draft, but review still requires a valid parent.
     pending = {item["ann_id"] for item in notes}
 
@@ -530,7 +533,7 @@ class StudioServer(ThreadingHTTPServer):
         if if_match is not None and if_match != f'"{record.get("sha256")}"':
             raise ImageIntegrityError("图片版本已变更，请用启动链接重新打开工作台，核对后再保存。")
         if action == "/api/record/save":
-            _validate_edit(data)
+            _validate_edit(data, record)
             approving = data.get("review_status") == "approved" and record.get("review_status") != "approved"
             record.update({k: data[k] for k in data.keys() & _EDITABLE})
             record["label_source"] = data.get("label_source", record.get("label_source", "manual"))
@@ -550,14 +553,18 @@ class StudioServer(ThreadingHTTPServer):
             _fields(data, {"image_id"})
             if not self._can_undo(record):
                 raise SchemaValidationError("当前图片没有可用的撤销记录。")
-            updated, reviewed = previous[0].read_bytes(), previous[1]
+            updated = previous[0].read_bytes()
+            # Preserve missing fields as well as explicit nulls in older manifests.
+            for field in _PRIVACY_FIELDS:
+                record.pop(field, None)
+            record.update(previous[1])
         else:
             updated = _redact(original, record, data)
-            reviewed = True
+            old_privacy = {k: record[k] for k in _PRIVACY_FIELDS if k in record}
+            record.update(privacy_scrubbed=True, privacy_status="scrubbed")
             saved = Path(self.backup_dir.name) / secrets.token_hex(16)
             atomic_write_bytes(saved, original)
-        old_reviewed = record.get("privacy_scrubbed", False)
-        record.update(sha256=compute_sha256_bytes(updated), privacy_scrubbed=reviewed)
+        record["sha256"] = compute_sha256_bytes(updated)
         issues, summary = _live_lint(records, self.bounds)
         # Keep the previous undo slot until both atomic replacements succeed.
         try:
@@ -574,18 +581,21 @@ class StudioServer(ThreadingHTTPServer):
         if undo:
             del self.backups[key]
         else:
-            self.backups[key] = (saved, old_reviewed, record["sha256"], record["file_name"])
+            self.backups[key] = (saved, old_privacy, record["sha256"], record["file_name"])
         if previous:
             previous[0].unlink(missing_ok=True)
         return {"ok": True, "image_id": key, "sha256": record["sha256"],
-                "privacy_scrubbed": reviewed, "blur_undo_available": not undo,
+                "privacy_scrubbed": record.get("privacy_scrubbed", False),
+                "privacy_status": record.get("privacy_status"), "blur_undo_available": not undo,
                 "lint": issues[key], "summary": summary}
 
     def check(self, data, *, package):
         if package:
-            _fields(data, {"output_name", "strict_l2_scrubbed", "allow_unreviewed_drafts", "allow_unreviewed_l2"})
+            _fields(data, {"output_name", "strict_l2_scrubbed", "allow_unreviewed_drafts",
+                           "allow_unreviewed_l2", "require_approved"})
+            require_approved = _flag(data, "require_approved")
             _flag(data, "allow_unreviewed_l2")  # Legacy clients may still send this field.
-            require_reviewed = not _flag(data, "allow_unreviewed_drafts")
+            require_reviewed = not _flag(data, "allow_unreviewed_drafts") or require_approved
             before = compute_sha256_file(self.manifest_path)
         else:
             _fields(data, {"strict_l2_scrubbed", "require_reviewed"})
@@ -605,6 +615,13 @@ class StudioServer(ThreadingHTTPServer):
         if not report["ok"]:
             return 422, {"ok": False, "error_code": "LINT_FAILED", "message": "体检未通过，请先修正标红问题再打包。",
                          "errors": report["errors"], "warnings": report["warnings"]}
+        unreviewed = [r for r in records if r.get("review_status", "unreviewed") == "unreviewed"]
+        if require_approved and unreviewed:
+            return 422, {"ok": False, "error_code": "UNREVIEWED_MANUAL",
+                         "message": "仍有图片未审核，请逐张审核后再打包。",
+                         "errors": [{"code": "UNREVIEWED_MANUAL", "image_id": r["image_id"],
+                                     "message": "请审核此图。"} for r in unreviewed],
+                         "warnings": report["warnings"]}
         name = data.get("output_name")
         if name is None:
             prefix = "review_only" if any(r.get("review_status") == "draft_auto" for r in records) else "submission"
@@ -623,7 +640,7 @@ class StudioServer(ThreadingHTTPServer):
             raise SchemaValidationError("体检过程中清单已改变，请重新打包。")
         target, digest = _write_package(target, records, self.images_dir, auto_name=data.get("output_name") is None)
         return 200, {"ok": True, "package_path": str(target), "package_name": target.name,
-                     "excluded_rejected_count": excluded,
+                     "excluded_rejected_count": excluded, "unreviewed_count": len(unreviewed),
                      "package_sha256": digest, "record_count": len(records), "warnings": report["warnings"]}
 
 

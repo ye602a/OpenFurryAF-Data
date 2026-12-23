@@ -71,6 +71,11 @@
       "default": false,
       "description": "True when L2 background bystander faces have been reviewed/blurred in the scrubbed copy."
     },
+    "privacy_status": {
+      "type": ["string", "null"],
+      "enum": ["unchecked", "no_bystander", "scrubbed", null],
+      "default": null
+    },
     "max_edge_px": {
       "type": ["integer", "null"],
       "minimum": 640,
@@ -215,6 +220,14 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "required": ["privacy_scrubbed"],
+        "properties": { "privacy_scrubbed": { "const": true } }
+      },
+      "then": { "properties": { "privacy_status": { "enum": ["scrubbed", null] } } },
+      "else": { "properties": { "privacy_status": { "enum": ["unchecked", "no_bystander", null] } } }
+    },
     {
       "if": {
         "properties": { "sample_type": { "const": "hard_negative" } }

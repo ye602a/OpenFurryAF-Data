@@ -120,7 +120,9 @@ class IntakeTests(unittest.TestCase):
                     manifest = Path(result["manifest_path"])
                     self.assertNotIn(source.stem, manifest.read_text(encoding="utf-8"))
                     other, rec = read_jsonl(manifest)
-                    self.assertEqual((other["label_source"], other["review_status"]), ("manual", "unreviewed"))
+                    self.assertEqual(result["unmatched_label_images"], 1)
+                    self.assertEqual((other["label_source"], other["review_status"]), ("auto_model", "draft_auto"))
+                    self.assertEqual(other["annotations"], [])
                     self.assertEqual((rec["label_source"], rec["review_status"]), ("auto_model", "draft_auto"))
                     self.assertEqual(rec["annotations"][0]["bbox_xyxy"], [.375, .125, .75, .5])
                     with Image.open(self.out / "images" / rec["file_name"]) as scrubbed:
@@ -128,6 +130,47 @@ class IntakeTests(unittest.TestCase):
                         self.assertGreater(scrubbed.getpixel((360, 400))[0], 240)
                         self.assertLess(scrubbed.getpixel((200, 400))[0], 10)
                     self.assertEqual(result["manifest_sha256"], hashlib.sha256(manifest.read_bytes()).hexdigest())
+
+    def test_invalid_exif_orientation_preserves_raw_boxes(self):
+        (self.root / "raw.txt").write_bytes(b"1 .25 .5 .25 .5")
+        for tag in (0, 9):
+            with self.subTest(tag=tag):
+                exif = Image.Exif()
+                exif[274] = tag
+                Image.new("RGB", (160, 96)).save(self.src / "raw.jpg", exif=exif)
+                result = self.ingest(with_labels_path=self.root, label_format="yolo", labels_oriented_as="raw")
+                rec, = read_jsonl(Path(result["manifest_path"]))
+                self.assertEqual((rec["width"], rec["height"]), (160, 96))
+                self.assertEqual(rec["annotations"][0]["bbox_xyxy"], [.125, .25, .375, .75])
+                self.assertEqual(result["unmatched_label_images"], 0)
+
+    def test_transparent_png_composites_before_jpeg(self):
+        image = Image.new("RGBA", (128, 96), (255, 0, 0, 0))
+        image.paste((255, 255, 255, 128), (64, 0, 128, 96))
+        image.save(self.src / "alpha.png")
+        palette = Image.new("P", (128, 96))
+        palette.putpalette([0, 0, 0, 255, 255, 255])
+        palette.save(self.src / "palette.png", transparency=0)
+        result = self.ingest()
+        alpha, indexed = read_jsonl(Path(result["manifest_path"]))
+        for rec, expected in ((alpha, 192), (indexed, 128)):
+            with Image.open(self.out / "images" / rec["file_name"]) as clean:
+                self.assertEqual(clean.getpixel((32, 48)), (128, 128, 128))
+                self.assertEqual(clean.getpixel((96, 48)), (expected, expected, expected))
+
+    def test_empty_label_file_and_unmatched_negative(self):
+        Image.new("RGB", (128, 96)).save(self.src / "empty.jpg")
+        (self.root / "empty.txt").write_bytes(b"")
+        result = self.ingest(with_labels_path=self.root, label_format="yolo")
+        self.assertEqual((result["imported_count"], result["unmatched_label_images"]), (1, 0))
+        rec, = read_jsonl(Path(result["manifest_path"]))
+        self.assertEqual((rec["review_status"], rec["label_source"]), ("draft_auto", "imported"))
+        (self.root / "empty.txt").unlink()
+        result = self.ingest(with_labels_path=self.root, label_format="yolo",
+                             sample_type="hard_negative", neg_category="real_dog")
+        self.assertEqual((result["imported_count"], result["unmatched_label_images"]), (0, 0))
+        rec, = read_jsonl(Path(result["manifest_path"]))
+        self.assertEqual((rec["review_status"], rec["label_source"]), ("unreviewed", "manual"))
 
     def test_prelabel_ambiguity_and_transaction(self):
         Image.new("RGB", (160, 120)).save(self.src / "a.jpg")

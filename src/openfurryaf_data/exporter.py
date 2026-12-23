@@ -75,7 +75,7 @@ def _build(stage, groups, images_dir, classes, yolo, copy_images):
             (stage / "images" / split).mkdir(parents=True)
             key = "test" if split == "community_eval" else split
             yaml.append(f"{key}: images/{split}\n")
-        for index, rec in enumerate(sorted(records, key=lambda r: r["image_id"]), 1):
+        for index, (rec, boxes) in enumerate(records, 1):
             name = rec["file_name"]
             stem = Path(name).stem
             if stem in stems:
@@ -85,10 +85,6 @@ def _build(stage, groups, images_dir, classes, yolo, copy_images):
             weight = rec.get("sample_weight")
             if weight is None:
                 weight = 1.0
-            boxes = sorted((a for a in rec["annotations"] if a["category"] in classes),
-                           key=lambda ann: ann["ann_id"])
-            if not boxes and rec["sample_type"] == "positive":
-                raise SchemaValidationError(f"{name} 的正样本在所选类别下没有可导出的框。")
             if yolo:
                 lines = []
                 for ann in boxes:
@@ -122,6 +118,7 @@ def _build(stage, groups, images_dir, classes, yolo, copy_images):
 def export_dataset(
     manifest_path: Path, images_dir: Path, output_dir: Path, *, export_format: str = "yolo",
     class_profile: str = "full", copy_images: bool = True, strict_l2_scrubbed: bool = False,
+    skip_empty_profile_positives: bool = False,
 ) -> dict[str, Any]:
     if export_format not in {"yolo", "coco"} or class_profile not in _PROFILES:
         raise SchemaValidationError("导出格式或类别配置无效。")
@@ -135,16 +132,30 @@ def export_dataset(
     for rec in records:
         validate_portable_filename(rec.get("file_name"))
     require_valid_records(records, strict_l2=strict_l2_scrubbed, require_reviewed=True)
-    for rec in records:
-        groups[rec.get("split") or "train"].append(rec)
-    if not groups:
+    if not records:
         raise SchemaValidationError("无法导出空清单。")
+    classes = _PROFILES[class_profile]
+    skipped = 0
+    for rec in sorted(records, key=lambda r: r["image_id"]):
+        boxes = sorted((a for a in rec["annotations"] if a["category"] in classes),
+                       key=lambda ann: ann["ann_id"])
+        if not boxes and rec["sample_type"] == "positive":
+            if not skip_empty_profile_positives:
+                raise SchemaValidationError(
+                    f"{rec['file_name']} 的正样本在所选类别下没有可导出的框。",
+                    hint="若清单包含仅标 Body 的背影/远景正样本，可加 --skip-empty-profile-positives 跳过无目标正样本。",
+                )
+            skipped += 1
+            continue
+        groups[rec.get("split") or "train"].append((rec, boxes))
+    if not groups:
+        raise SchemaValidationError("所选类别配置下没有可导出的图片。")
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}.stage.", dir=output_dir.parent))
     release = "release_manifest.sha256"
     try:
-        _build(stage, groups, images_dir, _PROFILES[class_profile], export_format == "yolo", copy_images)
+        _build(stage, groups, images_dir, classes, export_format == "yolo", copy_images)
         paths = sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file())
         _write(stage / release, "".join(f"{compute_sha256_file(stage / p)}  {p}\n" for p in paths))
         _check_previous_release(target, release)
@@ -154,7 +165,8 @@ def export_dataset(
             shutil.rmtree(stage)
     return {
         "ok": True, "export_format": export_format, "class_profile": class_profile,
-        "output_dir": str(output_dir), "exported_images": len(records),
+        "output_dir": str(output_dir), "exported_images": len(records) - skipped,
+        "skipped_empty_profile_positives": skipped,
         "excluded_rejected_count": excluded,
         "split_counts": {s: len(rows) for s, rows in sorted(groups.items())},
         "release_sha256_path": str(output_dir / release),

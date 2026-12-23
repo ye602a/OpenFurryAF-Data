@@ -6,175 +6,280 @@
 <meta name="referrer" content="no-referrer">
 <title>OpenFurryAF Studio · 标注工作台</title>
 <style>
-/* UI Design Spec: FPW UIKIT Obsidian (暗房红黑) — Author: 折纸千野 */
+/* ============================================================================
+   FPW UIKIT — Obsidian (暗房红黑) & Liquid Glass · Design Spec by 折纸千野
+   ============================================================================ */
 :root{
-  color-scheme:dark;--bg:#0d0d0e;--panel:#151517;--line:rgba(255,255,255,.094);--raised:#1d1d21;
-  --ink:#f4f2ed;--dim:#aca9a2;--accent:#e04426;--ok:#4cc984;--warning:#e5a94c;
-  --error:#ff6b57;--hint:#cea6ff;--mask:#f472b6;--body:#4cc984;--head:#38bdf8;--eye:#e5a94c;
-  font:13px/1.55 "Google Sans Flex","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
-  font-variant-numeric:tabular-nums;background:var(--bg);color:var(--ink)
+  color-scheme:dark;
+  --top-bar-h:42px;--r-sm:6px;--r-md:8px;--r-lg:12px;--r-pill:22px;
+  --dur:.22s;--ease:cubic-bezier(.22,1,.36,1);
+  --canvas:#0d0d0e;--bg:#0d0d0e;--shell:rgba(21,21,23,.94);--panel:#151517;
+  --well:rgba(12,12,14,.84);--card:#17171a;--raised:#212125;--hover:#27272c;
+  --line:rgba(255,255,255,.094);--border:rgba(255,255,255,.094);--border-rim:rgba(255,255,255,.188);
+  --ink:rgba(244,242,237,.95);--muted:rgba(216,213,206,.82);--dim:rgba(172,169,162,.68);
+  --inv-bg:#f4f2ed;--inv-fg:#121214;--inv-hover:#ffffff;
+  --accent:#e04426;--accent-text:#ffffff;--accent-surface:rgba(224,68,38,.18);
+  --ok:#4cc984;--warning:#e5a94c;--error:#ff614d;--hint:#cea6ff;--mask:#f472b6;
+  --body:#4cc984;--head:#38bdf8;--eye:#f5b952;
+  --glass-bg:rgba(16,16,20,.80);--glass-rim:rgba(255,255,255,.22);
+  --glass-spec:linear-gradient(180deg,rgba(255,255,255,.15) 0%,rgba(255,255,255,.02) 48%,rgba(255,255,255,.06) 100%);
+  --shadow-subtle:0 1px 4px rgba(0,0,0,.24),0 5px 16px rgba(0,0,0,.22);
+  --shadow-card:0 1.5px 5px rgba(0,0,0,.30),0 7px 22px rgba(0,0,0,.28);
+  --shadow-floating:0 2px 6.5px rgba(0,0,0,.36),0 11px 32px rgba(0,0,0,.34);
+  font:12.5px/1.45 "Google Sans Flex","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  font-variant-numeric:tabular-nums;background:var(--canvas);color:var(--ink);
+  -webkit-font-smoothing:antialiased
 }
-*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#35353c transparent}
-body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:52px minmax(0,1fr);overflow:hidden}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:var(--top-bar-h) minmax(0,1fr);overflow:hidden;background:var(--canvas)}
 [hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
-button,select{background:transparent;border:1px solid transparent;border-radius:8px;cursor:pointer;padding:6px 9px}
-button{display:inline-flex;gap:5px;align-items:center;justify-content:center;white-space:nowrap;line-height:1.45}
-button:hover:enabled,select{background:#27272c}
+button,select{background:transparent;border:1px solid transparent;border-radius:var(--r-md);cursor:pointer;padding:5px 9px;transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),opacity .16s var(--ease)}
+button{display:inline-flex;gap:5px;align-items:center;justify-content:center;white-space:nowrap;line-height:1.4}
+button:hover:enabled,select:hover{background:var(--hover);border-color:var(--border)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-button:disabled{opacity:.4;cursor:default}
-button[aria-pressed=true]{color:#ffd4c8;background:rgba(224,68,38,.18);border-color:rgba(224,68,38,.52)}
-.primary,.primary:hover:enabled{background:var(--accent);color:#ffffff;font-weight:700}
+button:disabled{opacity:.38;cursor:default}
+button[aria-pressed=true]{color:#faf9f6;background:var(--accent-surface);border-color:rgba(224,68,38,.56)}
+.primary,.primary:hover:enabled{background:var(--accent);color:var(--accent-text);border-color:transparent;font-weight:600}
 .primary:hover:enabled{filter:brightness(1.08)}
-.outline{border-color:rgba(255,255,255,.16);background:#1b1b1f}
-.flex,header,.actions,.pill,.dock,.filters,.line,.chips,.status{display:flex;align-items:center;gap:7px}
+.outline{border-color:var(--border-rim);background:var(--raised)}
+.flex,header,.actions,.pill,.dock,.filters,.line,.chips{display:flex;align-items:center;gap:6px}
 .line{justify-content:space-between;min-width:0}
 .grow{flex:1;min-width:0}
 .wrap,.chips{flex-wrap:wrap}
 .ellipsis{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 .dim,small,kbd{color:var(--dim)}
-small,kbd,.small,.chips button,.filters button{font-size:12px}
-kbd{font-family:inherit;font-weight:700;line-height:1.45}
-button kbd{display:inline-block;min-width:19px;padding:0 4px;color:inherit;border:1px solid #8595ad66;border-bottom-width:2px;border-radius:5px;background:#97adc11a;font-size:11px}
-.primary kbd{background:#ffffff42;border-color:#123e3e55}
+small,kbd,.small,.chips button,.filters button{font-size:11.5px}
+kbd{font-family:inherit;font-weight:600;line-height:1.35}
+button kbd{display:inline-block;min-width:18px;padding:0 4px;color:inherit;border:1px solid rgba(255,255,255,.22);border-bottom-width:2px;border-radius:5px;background:rgba(255,255,255,.08);font-size:11.5px}
+.primary kbd{background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.28)}
 .error{color:var(--error)}.warning{color:var(--warning)}.ok{color:var(--ok)}.hint{color:var(--hint)}
-h2,h3,p{margin:0}h2{font-size:14px}h3{font-size:13px}
-svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
-header,aside{background:var(--panel)}
-header{padding:0 14px;border-bottom:1px solid var(--line);gap:12px}
-.brand{font-size:16px;font-weight:700;white-space:nowrap;letter-spacing:-.5px}
-.brand svg{width:25px;height:25px;color:var(--accent)}
-.brand span{font-weight:400;color:var(--accent)}
-.pill,#manifest{background:var(--raised);border-radius:6px;padding:4px 8px;font-size:12px;white-space:nowrap}
-#manifest{max-width:14vw;color:var(--dim)}
-#metrics{overflow:auto;scrollbar-width:none}
-#metrics b{font-weight:600}
-.actions{gap:4px}
-main{display:grid;grid-template-columns:220px minmax(0,1fr) 300px;min-height:0}
+h2,h3,p{margin:0}h2{font-size:13px;font-weight:600}h3{font-size:12.5px;font-weight:600;letter-spacing:.01em}
+svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+header,aside{background:var(--shell)}
+header{padding:0 12px;border-bottom:1px solid var(--border);gap:10px;backdrop-filter:blur(14px);z-index:20}
+.brand{font-size:13.5px;font-weight:600;white-space:nowrap;letter-spacing:.01em;gap:7px}
+.brand svg{width:22px;height:22px;padding:3px;border-radius:var(--r-sm);background:var(--inv-bg);color:var(--inv-fg);box-shadow:var(--shadow-subtle)}
+.brand span{font-weight:500;color:var(--accent)}
+#manifest{background:var(--card);border:1px solid var(--border);border-radius:var(--r-sm);padding:2px 8px;font-size:11.5px;max-width:13vw;color:var(--dim)}
+.pill{background:var(--raised);border-radius:var(--r-sm);padding:2px 7px;font-size:11.5px;white-space:nowrap}
+#metrics{display:flex;align-items:center;gap:0;padding:2px;border-radius:var(--r-md);background:var(--well);border:1px solid var(--border);overflow:auto;scrollbar-width:none;flex:0 1 auto}
+#metrics .pill{background:transparent;border-radius:var(--r-sm);padding:2px 8px;font-size:11.5px;color:var(--dim);gap:4px;position:relative}
+#metrics .pill+.pill::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:1px;height:12px;background:var(--border)}
+#metrics b{font-weight:600;color:var(--ink)}
+#metrics b.ok{color:var(--ok)}#metrics b.warning{color:var(--warning)}#metrics b.error{color:var(--error)}
+.actions{gap:5px;margin-left:auto}
+.actions button{height:28px;padding:0 10px;font-size:12px;border-radius:var(--r-md)}
+main{display:grid;grid-template-columns:220px minmax(0,1fr) 316px;min-height:0}
 aside,.stage{min-height:0;min-width:0}
-.left{border-right:1px solid var(--line);display:flex;flex-direction:column}
-.left>div:first-child,.block{padding:13px 14px;border-bottom:1px solid var(--line)}
-.filters{gap:4px;flex-wrap:wrap;margin:10px -4px 0}
-.filters button,.chips button{padding:4px 7px}
-.filters button{color:var(--dim)}
+.left{border-right:1px solid var(--border);display:flex;flex-direction:column}
+.left>div:first-child{padding:10px 10px 8px;border-bottom:1px solid var(--border)}
+.filters{gap:2px;flex-wrap:wrap;margin-top:8px;padding:3px;border-radius:var(--r-md);background:var(--well);border:1px solid var(--border)}
+.filters button{padding:3px 7px;border-radius:var(--r-sm);color:var(--muted);border:none;font-weight:500}
+.filters button:hover{background:var(--hover);color:var(--ink)}
+.filters button[aria-pressed=true]{background:var(--inv-bg);color:var(--inv-fg);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.22)}
 #queue,#inspector,.results{overflow:auto;overscroll-behavior:contain}
-#queue{flex:1;padding:5px}
-.row{width:100%;display:grid;grid-template-columns:24px minmax(0,1fr) auto 19px 9px;text-align:left;padding:9px 7px;font-size:12px;border-left:2px solid transparent}
-.badge{padding:2px 6px;border-radius:6px;font-size:11px;line-height:1.5}
-.draft_auto{color:var(--warning);background:#42311c}
-.approved{color:var(--ok);background:#19392e}
-.rejected{color:#b3bdcc;background:#303642;text-decoration:line-through}
-.row[aria-current=true]{background:rgba(224,68,38,.14);border-left-color:var(--accent)}
+#queue{flex:1;padding:6px;display:flex;flex-direction:column;gap:2px}
+.row{width:100%;display:grid;grid-template-columns:22px minmax(0,1fr) auto 19px 8px;text-align:left;padding:7px 7px;font-size:12px;border-radius:var(--r-md);border:1px solid transparent;border-left:2px solid transparent}
+.row:hover{background:var(--hover)}
+.badge{padding:2px 6px;border-radius:var(--r-sm);font-size:11.5px;line-height:1.35;font-weight:500}
+.draft_auto{color:var(--warning);background:rgba(229,169,76,.16)}
+.approved{color:var(--ok);background:rgba(76,201,132,.16)}
+.rejected{color:var(--dim);background:rgba(255,255,255,.08);text-decoration:line-through}
+.row[aria-current=true]{background:var(--accent-surface);border-color:rgba(224,68,38,.28);border-left-color:var(--accent)}
 .row .name{direction:rtl;text-align:left;unicode-bidi:plaintext}
 .dot{width:7px;height:7px;background:currentColor;border-radius:50%;display:inline-block}
-.type{border-radius:4px;text-align:center;color:#99c4fa;background:#243147}
-.type.neg{background:#362e47;color:#d6b5ff}
-.legend{display:flex;justify-content:space-between;padding:10px;border-top:1px solid var(--line);font-size:11px}
+.type{border-radius:4px;text-align:center;color:var(--muted);background:var(--raised);font-size:11.5px}
+.type.neg{background:rgba(206,166,255,.16);color:var(--hint)}
+.legend{display:flex;justify-content:space-between;padding:8px 10px;border-top:1px solid var(--border);font-size:11.5px;color:var(--dim)}
 .legend span{display:flex;align-items:center;gap:4px}
-.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;position:relative;overflow:hidden}
-.tip{margin:6px auto;padding:0 10px;color:#b2bbcc;font-size:12px;text-align:center}
-#layers{display:flex;align-items:center;max-height:18vh;overflow:auto;justify-content:center;flex-wrap:wrap;gap:4px;padding:0 5px 5px}
-#layers button{padding:4px 7px;font-size:12px;background:var(--raised);border-color:#353e50;color:var(--ink)}
-#layers .dot{color:var(--layer);flex:none}
-#layers button[aria-pressed=false]{opacity:.55;background:transparent}
-#layers button:hover{opacity:1;border-color:var(--layer)}
-#layers .model{display:flex;gap:2px;max-width:100%}
-#layers .model button:first-child{min-width:0}
-#layers .model .ellipsis{max-width:13em}
-#layers .adopt{font-size:11px;color:var(--accent);padding:4px}
-#layers small{font-size:11px;text-align:center}
-#viewport{position:relative;overflow:hidden;min-height:0}
+
+/* --- Center Full-Bleed Optical Stage + FPW UIKIT Liquid Glass Floating HUD --- */
+.stage{position:relative;overflow:hidden;background:var(--canvas)}
+#viewport{position:absolute;inset:0;overflow:hidden}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none}
-#empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--dim);padding:20px;overflow-wrap:anywhere}
-footer{padding:4px 10px 9px;min-width:0}
-.status{margin:0 auto 6px;justify-content:space-between;font-size:12px;color:var(--dim)}
-.status button{padding:3px 6px}
-.dock,#maskBar{margin:auto;justify-content:center;flex-wrap:wrap;background:#17171a;border:1px solid rgba(255,255,255,.15);border-radius:12px;gap:3px;padding:5px;width:fit-content;box-shadow:0 2px 6.5px rgba(0,0,0,.36),0 11px 32px rgba(0,0,0,.34)}
-.dock button,#maskBar button{padding:6px;font-size:12px;gap:4px}
-.dock button[aria-pressed=true]{color:var(--tool,var(--accent));background:#25252b;border-color:currentColor}
-.dock svg{color:var(--tool,currentColor)}
-#maskBar{margin-block:0 6px;border-color:#733e61;color:#ffd4ec;gap:6px;font-size:12px}
-#maskBar input{width:82px;accent-color:var(--mask)}
-#maskBar .primary{background:var(--mask);color:#38162b}
-#maskBar select{padding:3px}
-#toast{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);background:#242c38f5;border:1px solid #394357;box-shadow:0 5px 18px #0006;padding:8px 14px;border-radius:8px;pointer-events:none;width:max-content;max-width:94%;overflow-wrap:anywhere}
-#inspector{border-left:1px solid var(--line)}
-.review{position:sticky;top:0;z-index:1;background:var(--panel);box-shadow:0 5px 10px #0002}
+#empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--dim);padding:20px;overflow-wrap:anywhere;z-index:5}
+.glass{
+  position:relative;isolation:isolate;overflow:hidden;
+  --veil:.48;--g-ink:rgba(250,249,246,.97);--g-muted:rgba(226,230,238,.84);
+  --g-btn:rgba(255,255,255,.08);--g-btn-b:rgba(255,255,255,.15);--g-hover:rgba(255,255,255,.16);
+  --g-kbd-bg:rgba(255,255,255,.11);--g-kbd-b:rgba(255,255,255,.26);
+  --g-halo:0 1px 2px rgba(0,0,0,.68),0 0 7px rgba(0,0,0,.32);
+  --g-ok:#58d68d;--g-warn:#f5b952;--g-err:#ff614d;--g-accent:#f2543b;--g-accent-bg:rgba(242,84,59,.28);
+  background-color:rgba(18,20,26,var(--veil));
+  background-image:linear-gradient(168deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.03) 44%,rgba(255,255,255,.01) 72%,rgba(215,232,255,.09) 100%);
+  border:none;
+  backdrop-filter:url(#lg-refract) blur(14px) saturate(185%) contrast(1.04);
+  -webkit-backdrop-filter:blur(20px) saturate(180%);
+  box-shadow:var(--shadow-floating),inset 0 1px .5px rgba(255,255,255,.32),inset 0 -1px 2px rgba(0,0,0,.28);
+  color:var(--g-ink);text-shadow:var(--g-halo);
+  pointer-events:auto;
+  transition:background-color .34s var(--ease),color .34s var(--ease),box-shadow .34s var(--ease)
+}
+@supports not (backdrop-filter:url(#lg-refract)){
+  .glass{backdrop-filter:blur(20px) saturate(180%)}
+}
+.glass::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.2px;pointer-events:none;z-index:3;
+  background:linear-gradient(138deg,rgba(255,255,255,.74) 0%,rgba(255,255,255,.24) 22%,rgba(255,255,255,.05) 48%,rgba(255,255,255,.03) 68%,rgba(210,232,255,.36) 91%,rgba(255,255,255,.48) 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude
+}
+.glass::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
+  opacity:var(--glow,0);transition:opacity .26s var(--ease);
+  background:radial-gradient(130px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.20),transparent 72%)
+}
+.glass>*{position:relative;z-index:2}
+.glass[data-glass=light]{
+  --veil:.64;--g-ink:rgba(12,15,20,.96);--g-muted:rgba(24,30,40,.80);
+  --g-btn:rgba(14,18,26,.07);--g-btn-b:rgba(14,18,26,.14);--g-hover:rgba(14,18,26,.13);
+  --g-kbd-bg:rgba(255,255,255,.72);--g-kbd-b:rgba(14,18,26,.22);
+  --g-halo:0 1px 1px rgba(255,255,255,.78);
+  --g-ok:#146e3c;--g-warn:#8f5109;--g-err:#b82112;--g-accent:#be2714;--g-accent-bg:rgba(190,39,20,.16);
+  background-color:rgba(246,248,252,var(--veil));
+  background-image:linear-gradient(168deg,rgba(255,255,255,.68) 0%,rgba(255,255,255,.16) 46%,rgba(255,255,255,.08) 76%,rgba(255,255,255,.34) 100%);
+  box-shadow:0 2px 8px rgba(0,0,0,.16),0 10px 28px rgba(0,0,0,.14),inset 0 1px 1px rgba(255,255,255,.88),inset 0 -1px 2px rgba(14,18,26,.12)
+}
+.glass[data-glass=light]::before{
+  background:linear-gradient(138deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,.42) 24%,rgba(14,18,26,.09) 50%,rgba(14,18,26,.13) 72%,rgba(255,255,255,.62) 93%,rgba(255,255,255,.86) 100%)
+}
+.glass[data-glass=light]::after{
+  background:radial-gradient(130px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.46),transparent 72%)
+}
+.glass kbd{background:var(--g-kbd-bg);border-color:var(--g-kbd-b);color:var(--g-ink);text-shadow:none}
+.glass button:disabled{opacity:.46}
+.stage-top{position:absolute;top:10px;left:12px;right:12px;z-index:12;display:flex;flex-direction:column;align-items:center;gap:5px;pointer-events:none}
+.tip{padding:3px 13px;border-radius:var(--r-pill);font-size:11.5px;text-align:center;color:var(--g-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#layers{display:flex;align-items:center;max-height:16vh;max-width:100%;overflow:auto;justify-content:center;flex-wrap:wrap;gap:4px;padding:4px 7px;border-radius:var(--r-pill)}
+#layers button{height:26px;padding:0 8px;font-size:11.5px;border-radius:14px;background:var(--g-btn);border-color:var(--g-btn-b);color:var(--g-ink);text-shadow:var(--g-halo)}
+#layers .dot{color:var(--layer);flex:none;box-shadow:0 0 6px var(--layer)}
+#layers button[aria-pressed=false]{opacity:.52;background:transparent;border-color:transparent}
+#layers button:hover{opacity:1;border-color:var(--layer);background:var(--g-hover)}
+#layers .model{display:flex;gap:2px;max-width:100%;align-items:center}
+#layers .model button:first-child{min-width:0}
+#layers .model .ellipsis{max-width:12em}
+#layers .adopt{font-size:11.5px;color:var(--g-ink);background:var(--g-accent-bg);border-color:var(--g-accent);padding:0 7px;font-weight:600}
+#layers .adopt:hover{background:var(--accent);color:#fff;border-color:transparent;text-shadow:none}
+#layers small{font-size:11.5px;color:var(--g-muted);padding:0 6px}
+
+/* Bottom Unified Single-Row Edge-Anchored Liquid Glass HUD */
+.stage-bottom{position:absolute;bottom:12px;left:12px;right:12px;z-index:12;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.hud-bottom{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
+.hud-nav,.hud-save{height:40px;padding:4px 5px;border-radius:var(--r-pill);display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.hud-nav button,.hud-save button{height:30px;padding:0 7px;border-radius:15px;font-size:11.5px;color:var(--g-ink);text-shadow:var(--g-halo)}
+.hud-nav button:hover:enabled,.hud-save button:hover:enabled{background:var(--g-hover);border-color:var(--g-btn-b)}
+#info{font-size:11.5px;color:var(--g-ink);padding:0 4px;max-width:72px;font-variant-numeric:tabular-nums;text-align:center;font-weight:500}
+.hud-save #save{font-weight:600}
+.hud-save #save.ok{color:var(--g-ok)}
+.hud-save #save.warning{color:var(--g-warn)}
+.hud-save #save.error{color:var(--g-err)}
+
+.dock{height:44px;padding:4px 6px;border-radius:var(--r-pill);display:flex;align-items:center;justify-content:safe center;gap:2px;flex-wrap:nowrap;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.dock button,#maskBar button{height:34px;padding:0 6px;border-radius:17px;font-size:11.5px;font-weight:500;gap:3px;color:var(--g-ink);text-shadow:var(--g-halo);flex-shrink:0}
+.dock button:hover:enabled,#maskBar button:hover:enabled{background:var(--g-hover);border-color:var(--g-btn-b)}
+.dock button[aria-pressed=true]{color:var(--g-ink);background:var(--g-accent-bg);border-color:var(--tool,var(--g-accent));font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.26)}
+.dock svg{display:none}
+.dock #zoom{height:24px;padding:0 6px;border-radius:12px;background:var(--g-btn);border:1px solid var(--g-btn-b);color:var(--g-ink);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;margin-left:2px;flex-shrink:0;text-shadow:none}
+#maskBar{padding:4px 8px;border-radius:var(--r-pill);background-color:rgba(40,14,30,.72);color:#ffe4f2;gap:6px;font-size:11.5px;flex-wrap:wrap;justify-content:center}
+#maskBar input{width:76px;accent-color:var(--mask)}
+#maskBar .primary{background:var(--mask);color:#2b0c1e;text-shadow:none;font-weight:700}
+#maskBar select{padding:3px 6px;height:28px;border-radius:14px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#ffe4f2}
+#closeMask{background:rgba(244,114,182,.26);border-color:var(--mask);font-weight:600;color:#ffe4f2}
+#toast{position:absolute;top:84px;left:50%;transform:translateX(-50%);background:var(--inv-bg);color:var(--inv-fg);border:1px solid rgba(255,255,255,.22);box-shadow:var(--shadow-floating);padding:6px 14px;border-radius:var(--r-pill);pointer-events:none;width:max-content;max-width:90%;overflow-wrap:anywhere;font-size:12px;font-weight:600;z-index:16}
+#toast.warning{background:rgba(46,32,12,.92);color:#ffd27d;border-color:rgba(229,169,76,.62);backdrop-filter:blur(16px)}
+
+/* --- Right Inspector Sidebar (FPW UIKIT Card Stack) --- */
+#inspector{border-left:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:9px}
+.block{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:10px 11px;box-shadow:var(--shadow-subtle)}
+.review{position:sticky;top:0;z-index:2;background:rgba(23,23,26,.95);backdrop-filter:blur(12px);border-color:var(--border-rim);box-shadow:var(--shadow-card)}
 .review .line+div{display:grid;grid-template-columns:1.25fr 1fr;gap:6px}
-.review button{padding:9px 3px}
-.review .reject{color:#ffacaf;border-color:#77444c}
-#closeMask{background:#58344b;border-color:var(--mask);font-weight:700}
-#toast.warning{background:#382c17;border-color:#9a722e}
-.block>*+*{margin-top:9px}
+.review button{padding:8px 4px;border-radius:var(--r-md)}
+.review .reject{color:#ff9e96;border-color:rgba(255,97,77,.38);background:rgba(255,97,77,.08)}
+.review .reject:hover:enabled{background:rgba(255,97,77,.16);border-color:rgba(255,97,77,.58)}
+.block>*+*{margin-top:8px}
 .block .sub{display:block;margin-top:6px}
 .block button{font-size:12px}
-.chips{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:8px}
-.chips button{background:var(--raised);border:1px solid #364153;color:#cbd5e4;border-radius:10px;min-height:40px;padding:8px 12px;font-size:13px;font-weight:500;justify-content:space-between;white-space:normal;text-align:left}
-.chips button[aria-pressed=true]{background:#1e3d3d;border-color:var(--accent);color:#a4fff0}
+.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.chips button{background:var(--raised);border:1px solid var(--border);color:var(--muted);border-radius:10px;min-height:38px;padding:7px 11px;font-size:12.5px;font-weight:500;justify-content:space-between;white-space:normal;text-align:left}
+.chips button:hover:enabled{background:var(--hover);border-color:var(--border-rim);color:var(--ink)}
+.chips button[aria-pressed=true]{background:var(--accent-surface);border-color:var(--accent);color:#faf9f6;font-weight:600}
 .chips button[aria-pressed=true]::after{content:"✓";color:var(--accent);font-weight:700}
 .chips button:active{transform:translateY(1px)}
-.split{display:grid;grid-template-columns:auto 1fr;gap:4px}
-.split button{padding:6px 3px;white-space:normal}
+.split{display:grid;grid-template-columns:1fr 1.25fr;gap:5px;padding:3px;border-radius:var(--r-md);background:var(--well);border:1px solid var(--border)}
+.split button{padding:6px 5px;white-space:normal;border-radius:var(--r-sm);border:none;color:var(--muted)}
+.split button[aria-pressed=true]{background:var(--inv-bg);color:var(--inv-fg);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.22)}
 .flags{display:grid;grid-template-columns:1fr 1fr;gap:5px}
-.flags button{justify-content:space-between;border-color:#303746}
-.notice{display:block;padding:7px 9px;text-align:left;width:100%;background:#ffffff06;border-left:2px solid;white-space:normal;overflow-wrap:anywhere;cursor:default}
+.flags button{justify-content:space-between;background:var(--raised);border-color:var(--border);border-radius:var(--r-md)}
+.notice{display:block;padding:7px 9px;text-align:left;width:100%;border-radius:var(--r-md);background:var(--well);border:1px solid var(--border);border-left:3px solid;white-space:normal;overflow-wrap:anywhere;cursor:default;font-size:12px}
 button.notice{cursor:pointer}
-.notice.error{background:#391f28}.notice.warning{background:#332b20}.notice.hint{background:#2c233c}
+.notice.error{background:rgba(224,68,38,.14);border-left-color:var(--error)}
+.notice.warning{background:rgba(229,169,76,.14);border-left-color:var(--warning)}
+.notice.hint{background:rgba(206,166,255,.12);border-left-color:var(--hint)}
 .tree{padding:2px 0;gap:3px}
-.tree button{padding:4px 7px}
+.tree button{padding:4px 7px;border-radius:var(--r-sm)}
 .tree button:first-child{justify-content:flex-start}
 .tree button:last-child:hover{color:var(--error)}
-.group{padding-top:5px;color:var(--dim);font-size:12px}
-.swatch{width:10px;height:10px;border:2px solid;border-radius:2px}
-dialog{border:1px solid #384050;border-radius:14px;color:var(--ink);background:var(--panel);width:min(620px,94vw);padding:0;box-shadow:0 28px 100px #0009}
-dialog::backdrop{background:#070a10b8;backdrop-filter:blur(4px)}
-dialog .line{padding:14px 20px;border-bottom:1px solid var(--line)}
-dialog h2{font-size:16px}
-.results{max-height:72vh;padding:18px 20px;overflow-wrap:anywhere}
+.group{padding-top:4px;color:var(--dim);font-size:11.5px;font-weight:600}
+.swatch{width:9px;height:9px;border:2px solid;border-radius:2px}
+dialog{border:1px solid var(--border-rim);border-radius:16px;color:var(--ink);background:rgba(21,21,24,.95);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);width:min(620px,94vw);padding:0;box-shadow:var(--shadow-floating)}
+dialog::backdrop{background:rgba(8,8,10,.72);backdrop-filter:blur(6px)}
+dialog .line{padding:13px 18px;border-bottom:1px solid var(--border)}
+dialog h2{font-size:15px}
+.results{max-height:72vh;padding:16px 18px;overflow-wrap:anywhere}
 .results>*+*{margin-top:10px}
 #modal.cards{width:min(970px,95vw)}
-.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
-.grid button{display:flex;align-items:flex-start;text-align:left;justify-content:start;flex-direction:column;padding:14px;white-space:normal;gap:9px}
-.grid kbd,.help kbd{background:#303947;padding:2px 7px;border-radius:4px;color:var(--ink)}
-.grid button:hover kbd{background:var(--accent);color:var(--bg)}
-.help{display:grid;grid-template-columns:auto 1fr;gap:9px 14px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.grid button{display:flex;align-items:flex-start;text-align:left;justify-content:start;flex-direction:column;padding:12px;white-space:normal;gap:8px;background:var(--card);border-color:var(--border);border-radius:var(--r-lg)}
+.grid button:hover{background:var(--hover);border-color:var(--accent)}
+.grid kbd,.help kbd{background:var(--raised);border:1px solid var(--border-rim);padding:2px 7px;border-radius:5px;color:var(--ink)}
+.grid button:hover kbd{background:var(--accent);border-color:transparent;color:#fff}
+.help{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:center}
 .help kbd{justify-self:start}
-code{display:block;user-select:all;white-space:normal;word-break:break-all;background:var(--bg);padding:10px;border-radius:6px}
-@media(max-width:1360px){
-  header{padding:0 8px;gap:7px}.pill,#manifest{padding:4px 6px}#metrics{gap:4px}
-  header button{padding:6px;font-size:12px}.dock svg{display:none}
+code{display:block;user-select:all;white-space:normal;word-break:break-all;background:var(--well);border:1px solid var(--border);padding:9px 10px;border-radius:var(--r-md)}
+@media(max-width:1420px){
+  .dock svg{display:none}
+  #info{max-width:96px}
 }
-@media(max-width:1200px){
-  main{grid-template-columns:195px minmax(0,1fr) 276px}
-  #manifest{max-width:8vw}.brand{font-size:14px}.actions button svg{display:none}
-  .block{padding:11px}.dock button{padding:4px 5px}
+@media(max-width:1240px){
+  header{padding:0 8px;gap:6px}#manifest{max-width:8vw}.actions button{padding:0 7px}
+  main{grid-template-columns:196px minmax(0,1fr) 288px}
+  .hud-bottom{flex-wrap:wrap;justify-content:center}
+  .dock{order:-1}
 }
 @media(max-width:1000px){
-  main{grid-template-columns:165px minmax(0,1fr) 245px}
+  main{grid-template-columns:168px minmax(0,1fr) 252px}
   .brand span,#manifest,.actions .optional{display:none}
-  .row{grid-template-columns:20px minmax(0,1fr) auto 16px 7px;padding:8px 3px;gap:3px}
+  .row{grid-template-columns:20px minmax(0,1fr) auto 16px 7px;padding:6px 4px;gap:3px}
   .review .line+div{grid-template-columns:1fr}
   .legend{flex-wrap:wrap}.block{padding:9px}.split{grid-template-columns:1fr}
   .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:760px){
   main{grid-template-columns:minmax(0,1fr)}
-  aside{position:fixed;z-index:2;top:52px;bottom:0;width:min(300px,88vw);box-shadow:0 12px 36px #0008}
+  aside{position:fixed;z-index:18;top:var(--top-bar-h);bottom:0;width:min(308px,88vw);box-shadow:var(--shadow-floating)}
   #inspector{right:0}aside:not(.open){display:none}
   #metrics,.brand{display:none}header{justify-content:space-between;overflow:auto}
-  .mobile{display:inline-flex!important}.tip{margin:5px;font-size:11px}
+  .mobile{display:inline-flex!important}.tip{font-size:11.5px}
 }
 .mobile{display:none}
 #mobileStats{white-space:normal;overflow-wrap:anywhere;margin-top:6px}
 @media(max-width:760px){
   #left>div:first-child{max-height:45%;overflow:auto}
-  .dock button{padding:4px 5px}
+  .dock button{padding:0 5px}
   #maskBar{max-height:22vh;overflow:auto}
-  .status{gap:3px}
 }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+  <defs>
+    <filter id="lg-refract" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="lgMap" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="11" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
 <header>
   <div class="brand flex">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
@@ -205,17 +310,17 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
     </div>
   </aside>
   <section class="stage">
-    <div>
-      <div class="tip">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
-      <div id="layers" role="group" aria-label="人工标注与模型对照层显隐开关"></div>
-    </div>
     <div id="viewport">
       <canvas id="photo" tabindex="0" aria-label="图片标注画布"></canvas>
       <div id="empty">正在加载工作台…</div>
       <div id="toast" role="status" hidden></div>
     </div>
-    <footer>
-      <div id="maskBar" class="flex" hidden>
+    <div class="stage-top">
+      <div class="tip glass">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
+      <div id="layers" class="glass" role="group" aria-label="人工标注与模型对照层显隐开关"></div>
+    </div>
+    <div class="stage-bottom">
+      <div id="maskBar" class="glass flex" hidden>
         <button id="closeMask">关闭打码 <kbd>Esc</kbd></button>
         <span id="regions"></span>
         <select id="mode" aria-label="打码方式"><option value="mosaic">马赛克</option><option value="blur">高斯模糊</option></select>
@@ -224,15 +329,18 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
         <button id="revert">撤销上次打码</button>
         <button id="clear">清空待打码框</button>
       </div>
-      <div class="status">
-        <div class="flex grow">
-          <button id="prev" title="上一张" disabled><kbd>A</kbd> ←</button><button id="next" title="下一张" disabled>→ <kbd>D</kbd></button>
+      <div class="hud-bottom">
+        <div class="hud-nav glass">
+          <button id="prev" title="上一张 (A / ←)" disabled>←</button>
           <span class="ellipsis" id="info"></span>
+          <button id="next" title="下一张 (D / →)" disabled>→</button>
         </div>
-        <button id="save" title="保存本图 (Ctrl+S)" disabled>尚未载入</button>
+        <div class="dock glass" id="dock" role="group" aria-label="标注工具"></div>
+        <div class="hud-save glass">
+          <button id="save" title="保存本图 (Ctrl+S)" disabled>尚未载入</button>
+        </div>
       </div>
-      <div class="dock" id="dock" role="group" aria-label="标注工具"></div>
-    </footer>
+    </div>
   </section>
   <aside id="inspector" aria-label="图片属性"></aside>
 </main>
@@ -248,6 +356,7 @@ window.history.replaceState({}, "", window.location.pathname);
 const $ = id => document.getElementById(id);
 const canvas = $("photo"), ctx = canvas.getContext("2d"), modal = $("modal");
 const names = {body:"全身主体（含头）", head:"兽头", eye:"兽眼"};
+const shortNames = {body:"全身", head:"头", eye:"眼"};
 const colors = {body:"#22c55e", head:"#38bdf8", eye:"#f59e0b", mask:"#f472b6", hint:"#a855f7"};
 const tags = {
   kemono:"日系", kig:"面具系", realistic:"写实", western_toony:"欧美卡通", dragon_avian_other:"龙鸟异形", mixed:"混合",
@@ -257,11 +366,11 @@ const tags = {
 const flags = {t:["truncated","残头"], o:["occluded","遮挡"], b:["blurry","微糊"], s:["small","远小"]};
 const tools = [
   ["select","选择","V","M5 3l14 10-7 1-4 6z"],
-  ["body",names.body,"Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
+  ["body","全身","Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
   ["head",names.head,"W","M4 4l6 4h4l6-4v11l-8 6-8-6zM9 13h.1m5.9 0h.1"],
   ["eye",names.eye,"E","M2 12Q12-2 22 12Q12 26 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
-  ["mask","路人打码","M","M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
-  ["negative","难负例","N"],["parent","切父头","Tab"],["delete","删除","Del"],["undo","撤销","Ctrl+Z"],["reset","复位视图","R"]
+  ["mask","打码","M","M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
+  ["negative","负例","N"],["parent","","Tab"],["delete","","Del"],["undo","","Ctrl+Z"],["reset","","R"]
 ];
 const filters = ["全部","待审自动标","未标","告警","已通过","已退回","难负例"];
 const reviews = {unreviewed:"未审核",draft_auto:"待审",approved:"已通过",rejected:"已退回"};
@@ -272,7 +381,123 @@ let state, rec, index = -1, filter = 0, selected = null, tool = "select", showHi
 const visibleModels = new Set();
 const models = () => state?.model_overlays || [];
 const modelBoxes = model => Object.hasOwn(model.by_image,rec?.image_id) ? model.by_image[rec.image_id] : [];
-let picture, loadId = 0, zoom = 1, pan = [0,0], drag, space = false, frame, toastTimer;
+let picture, sampleBuf, loadId = 0, zoom = 1, pan = [0,0], drag, space = false, frame, toastTimer, glassKey = "";
+const glassState = new WeakMap();
+function initLiquidGlass() {
+  if (typeof document.querySelectorAll !== "function") return;
+  const fe = $("lgMap");
+  if (fe) {
+    const c = document.createElement("canvas");
+    if (typeof c.getContext === "function" && typeof c.toDataURL === "function") {
+      const w = 160, h = 48, r = h / 2, bevel = 13;
+      c.width = w; c.height = h;
+      const g = c.getContext("2d");
+      if (g && typeof g.createImageData === "function") {
+        const img = g.createImageData(w, h), d = img.data;
+        const bx = w / 2 - r;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const qx = x + .5 - w / 2, qy = y + .5 - h / 2;
+            const ax = Math.abs(qx) - bx, ay = Math.abs(qy);
+            let dist, nx, ny;
+            if (ax > 0) {
+              const len = Math.hypot(ax, ay) || 1;
+              dist = r - len;
+              nx = Math.sign(qx) * ax / len;
+              ny = Math.sign(qy) * ay / len;
+            } else {
+              dist = r - ay;
+              nx = 0;
+              ny = Math.sign(qy);
+            }
+            let rx = 128, ry = 128;
+            if (dist >= 0 && dist < bevel) {
+              const u = clamp(1 - dist / bevel, 0, .992);
+              const up = Math.pow(u, 2.8);
+              const slope = Math.pow(u, 1.8) * Math.pow(Math.max(1 - up, 1e-4), 1 / 2.8 - 1);
+              const theta = Math.atan(slope);
+              const mag = Math.min(1, Math.tan(theta - Math.asin(Math.sin(theta) / 1.52)) * 1.15) * 124;
+              rx = Math.round(clamp(128 - nx * mag, 0, 255));
+              ry = Math.round(clamp(128 - ny * mag, 0, 255));
+            }
+            const o = (y * w + x) * 4;
+            d[o] = rx; d[o+1] = ry; d[o+2] = 128; d[o+3] = 255;
+          }
+        }
+        g.putImageData(img, 0, 0);
+        fe.setAttribute("href", c.toDataURL("image/png"));
+      }
+    }
+  }
+  for (const el of document.querySelectorAll(".glass")) {
+    el.addEventListener("pointermove", e => {
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty("--mx", (e.clientX - rect.left) + "px");
+      el.style.setProperty("--my", (e.clientY - rect.top) + "px");
+      el.style.setProperty("--glow", "1");
+    });
+    el.addEventListener("pointerleave", () => el.style.setProperty("--glow", "0"));
+  }
+}
+function cacheSample(img) {
+  sampleBuf = null;
+  const c = document.createElement("canvas");
+  if (typeof c.getContext !== "function") return;
+  const sw = 48, sh = 48;
+  c.width = sw; c.height = sh;
+  const g = c.getContext("2d");
+  if (!g || typeof g.getImageData !== "function") return;
+  try {
+    g.drawImage(img, 0, 0, sw, sh);
+    sampleBuf = {w: sw, h: sh, data: g.getImageData(0, 0, sw, sh).data};
+  } catch {}
+}
+function adaptGlass(v) {
+  if (!sampleBuf || typeof document.querySelectorAll !== "function") return;
+  const key = `${rec?.image_id}|${Math.round(v.x)}|${Math.round(v.y)}|${Math.round(v.w)}|${Math.round(v.h)}`;
+  if (key === glassKey) return;
+  glassKey = key;
+  const cr = canvas.getBoundingClientRect();
+  if (!cr || !cr.width || !cr.height) return;
+  const {w: sw, h: sh, data} = sampleBuf;
+  for (const el of document.querySelectorAll(".stage .glass")) {
+    if (el.hidden || el.id === "maskBar" || el.classList.contains("tip")) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    let sum = 0, sum2 = 0, n = 0;
+    for (let gy = 0; gy < 3; gy++) {
+      const py = r.top - cr.top + (gy + .5) * r.height / 3;
+      const ny = (py - v.y) / v.h;
+      for (let gx = 0; gx < 8; gx++) {
+        const px = r.left - cr.left + (gx + .5) * r.width / 8;
+        const nx = (px - v.x) / v.w;
+        let lum = .052; // #0d0d0e obsidian canvas mat
+        if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) {
+          const sx = Math.min(sw - 1, Math.max(0, Math.floor(nx * sw)));
+          const sy = Math.min(sh - 1, Math.max(0, Math.floor(ny * sh)));
+          const o = (sy * sw + sx) * 4;
+          lum = (.2126 * data[o] + .7152 * data[o+1] + .0722 * data[o+2]) / 255;
+        }
+        sum += lum; sum2 += lum * lum; n++;
+      }
+    }
+    const mean = sum / n, std = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+    const prev = glassState.get(el) === "light";
+    const light = prev ? mean >= .44 : mean > .58;
+    glassState.set(el, light ? "light" : "dark");
+    el.setAttribute("data-glass", light ? "light" : "dark");
+    const split = clamp((std - .09) / .20, 0, 1);
+    const veil = light ? (.60 + .18 * split) : (.44 + .20 * split);
+    el.style.setProperty("--veil", veil.toFixed(3));
+    if (el.id === "layers") {
+      const tip = document.querySelector(".stage-top .tip");
+      if (tip) {
+        tip.setAttribute("data-glass", light ? "light" : "dark");
+        tip.style.setProperty("--veil", veil.toFixed(3));
+      }
+    }
+  }
+}
 let dirty = false, revision = 0, saving, saveTimer, failure, busy = false, closed = false;
 const anns = () => rec?.annotations || [];
 const current = () => anns().find(a => a.ann_id === selected);
@@ -386,8 +611,7 @@ function changed() {
 }
 function updateSaveStatus() {
   const el = $("save");
-  el.textContent = busy ? "处理中…" : !rec ? "无可保存图片" : failure ? "保存失败 · 点击重试" : saving ? "保存中…" : dirty ? "待保存" : "已同步";
-  el.append(node("kbd","Ctrl+S"));
+  el.textContent = busy ? "处理中…" : !rec ? "未载入" : failure ? "重试保存" : saving ? "保存中…" : dirty ? "待保存" : "已同步";
   el.className = failure ? "error" : dirty ? "warning" : "ok";
   el.title = failure?.message || "保存本图 (Ctrl+S)";
 }
@@ -395,7 +619,8 @@ function saveRecord(review_status) {
   const {image_id,sample_type,neg_category,style_tags,scene_tags,privacy_scrubbed,annotations} = rec;
   return api("/api/record/save", {
     image_id,sample_type,neg_category:neg_category ?? null,style_tags:style_tags || [],scene_tags,
-    privacy_scrubbed:privacy_scrubbed === true,review_status,annotations,label_source:rec.label_source
+    privacy_scrubbed:privacy_scrubbed === true,privacy_status:rec.privacy_status,
+    review_status,annotations,label_source:rec.label_source
   });
 }
 function acceptRecord(data) {
@@ -464,21 +689,31 @@ function review(status) {
   });
 }
 function remember(includeReview=false) {
-  const stack = historyForImage();
   const snapshot = {annotations:anns(),sample_type:rec.sample_type,neg_category:rec.neg_category ?? null,selected};
   if (includeReview || reviewOf(rec)==="draft_auto") {
     snapshot.review_status = reviewOf(rec);
     snapshot.label_source = rec.label_source ?? "manual";
   }
-  stack.push(JSON.stringify(snapshot));
+  pushUndo(snapshot);
+}
+function pushUndo(snapshot) {
+  const stack = historyForImage();
+  stack.push(structuredClone(snapshot));
   if (stack.length > 30) stack.shift();
   historyById.set(rec.image_id,stack);
 }
 function undo() {
   if (!rec) return;
-  const previous = historyForImage().pop();
-  if (!previous) return toast("本图没有可撤销的标注操作");
-  const {selected:id,...draft} = JSON.parse(previous);
+  const stack = historyForImage();
+  if (!stack.length) return toast("本图没有可撤销的标注操作");
+  const {selected:id,...draft} = stack.at(-1);
+  if ("privacy_status" in draft && rec.privacy_scrubbed)
+    return toast("请先单独撤销打码，再撤销隐私确认。","warning");
+  stack.pop();
+  if ("privacy_status" in draft) {
+    rec.privacy_status = draft.privacy_status;
+    return changed();
+  }
   selected = id;
   showHuman = true;
   Object.assign(rec,draft);
@@ -541,6 +776,8 @@ function loadImage() {
     if (serial !== loadId) return;
     if (img.naturalWidth !== rec.width || img.naturalHeight !== rec.height) return empty("图片尺寸与清单不符，请检查图片。");
     picture = img;
+    glassKey = "";
+    cacheSample(img);
     empty("");
     renderInspector();
     updateTools();
@@ -582,8 +819,15 @@ function liveLint(boxes=anns()) {
   if (!dirty && !drag?.box && reviewOf(rec)!=="rejected") return saved;
   const errors = [], warnings = [];
   const policy = state.annotation_integrity;
-  const error = (a,message) => errors.push({ann_id:a.ann_id,message});
+  const error = (a,message,code) => errors.push({ann_id:a.ann_id,message,code});
+  const instances = {body:new Set(), head:new Set()};
   for (const a of boxes) {
+    const seen = instances[a.category];
+    if (seen?.has(a.instance_id)) {
+      if (a.category==="body") error(a,"同一角色编号不能绑定多个身体框。","DUPLICATE_BODY_INSTANCE");
+      else error(a,"同一角色编号不能绑定多个头框。","DUPLICATE_HEAD_INSTANCE");
+    }
+    seen?.add(a.instance_id);
     const [x,y,u,v] = a.bbox_xyxy;
     if (Math.min(u-x,v-y)+1e-15 < policy.min_box_side_norm || (u-x)*(v-y)+1e-15 < policy.min_box_area_norm)
       error(a,"标注框过小，请放大检查。");
@@ -716,6 +960,16 @@ function renderInspector() {
   mask.title = "退出打码工具会清空本图未应用的打码框";
   const tier = l2(rec) ? "L2 公开场景" : rec.consent_tier==="L1_dual_consent" ? "L1 双授权" : "授权未知";
   privacy.append(line(mask,rec.privacy_scrubbed ? node("span","已打码脱敏 ✓","badge approved") : node("small",tier)));
+  if (l2(rec) && !rec.privacy_scrubbed) {
+    const confirmed = rec.privacy_status==="no_bystander";
+    const confirm = button(confirmed ? "已确认无路人 ✓" : "确认无清晰路人",() => {
+      pushUndo({privacy_status:rec.privacy_status ?? null});
+      rec.privacy_status = confirmed ? "unchecked" : "no_bystander";
+      changed();
+    },"outline",confirmed);
+    confirm.disabled = !picture;
+    privacy.append(confirm);
+  }
   privacy.title = tier+" · 场次 "+rec.shoot_id;
   const lint = liveLint();
   const issues = block("实时体检",node("small",`${lint.errors.length} 错误 · ${lint.warnings.length} 告警`));
@@ -738,7 +992,7 @@ function renderInspector() {
     rec.sample_type = "positive";
     rec.neg_category = null;
     changed();
-  },null,!negative(rec)),keyed("N","困难负样本（零标框）",chooseNegative,null,negative(rec)));
+  },null,!negative(rec)),keyed("N","困难负样本",chooseNegative,null,negative(rec)));
   sample.append(split);
   if (negative(rec)) {
     const cat = state.taxonomy.neg_categories.find(c => c.id===rec.neg_category);
@@ -750,6 +1004,9 @@ function renderInspector() {
     if (a.category==="eye") {
       props.append(line(node("small",a.parent_ann_id ? `所属兽头 #${a.parent_ann_id}（角色 #${a.instance_id}）`:"未关联兽头"),
         keyed("Tab","切父头",cycleParent,"outline")));
+    } else if (a.category==="head") {
+      props.append(line(node("small",a.parent_ann_id!=null ? `所属全身主体 #${a.parent_ann_id}` : "未关联全身主体"),
+        keyed("Tab","切全身",cycleParent,"outline")));
     }
     const grid = node("div",null,"flags");
     for (const [key,[flag,label]] of Object.entries(flags)) {
@@ -805,12 +1062,14 @@ function render(reveal=false) {
   paint();
 }
 
-// 画布坐标始终使用 CSS 像素，提交坐标只相对原图。缩放 100% 表示适合窗口。
+// 画布坐标始终使用 CSS 像素，提交坐标只相对原图。缩放 100% 表示适配浮窗安全区。
 function view() {
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
-  const scale = Math.min(cw/rec.width,ch/rec.height)*zoom;
-  const w = rec.width*scale, h = rec.height*scale;
-  return {x:(cw-w)/2+pan[0],y:(ch-h)/2+pan[1],w,h};
+  const padTop = ch > 320 ? 74 : 0, padBot = ch > 320 ? 64 : 0, padX = cw > 320 ? 16 : 0;
+  const availW = Math.max(80, cw - padX * 2), availH = Math.max(80, ch - padTop - padBot);
+  const scale = Math.min(availW / rec.width, availH / rec.height) * zoom;
+  const w = rec.width * scale, h = rec.height * scale;
+  return {x:(cw-w)/2+pan[0], y:padTop+(availH-h)/2+pan[1], w, h};
 }
 function screen([x,y],v) { return [v.x+x*v.w,v.y+y*v.h]; }
 function normalized([x,y],v) { return [(x-v.x)/v.w,(y-v.y)/v.h]; }
@@ -823,7 +1082,7 @@ function resetView() {
 function paint() {
   if (!frame) frame = requestAnimationFrame(draw);
 }
-function draw(time) {
+function draw() {
   frame = null;
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -837,6 +1096,7 @@ function draw(time) {
   if (!picture || !width || !height) return;
   const v = view();
   ctx.drawImage(picture,v.x,v.y,v.w,v.h);
+  adaptGlass(v);
   const boxes = showHuman ? anns().map(a => drag?.id===a.ann_id && drag.box ? {...a,bbox_xyxy:drag.box} : a) : [];
   const errors = new Set(showHuman ? liveLint(boxes).errors.map(e => e.ann_id).filter(id => id!=null) : []);
   const occupied = [], modelLabels = [];
@@ -884,13 +1144,15 @@ function draw(time) {
     if (u<0 || b<0 || x>width || y>height) return;
     ctx.save();
     if (dash) ctx.setLineDash([6,4]);
-    ctx.lineWidth = active ? 3 : 2;
-    ctx.strokeStyle = bad ? "#ef4444" : color;
     if (bad) {
-      ctx.shadowColor = "#ef4444";
-      ctx.shadowBlur = 6+4*Math.sin(time/170);
-      ctx.lineWidth += 1+Math.sin(time/170);
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = active ? 6 : 5;
+      ctx.strokeRect(x,y,u-x,b-y);
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = active ? 4 : 3;
     } else {
+      ctx.lineWidth = active ? 3 : 2;
+      ctx.strokeStyle = color;
       ctx.shadowColor = "#000b";
       ctx.shadowBlur = 3;
     }
@@ -903,8 +1165,11 @@ function draw(time) {
     if (label) {
       ctx.font = '600 11px "Microsoft YaHei UI",sans-serif';
       const length = Math.ceil(ctx.measureText(label).width)+12;
-      const top = y>=21 ? y-20 : Math.max(0,y+2);
       const left = clamp(x,0,Math.max(0,width-length));
+      const fallback = y>=21 ? y-20 : Math.max(0,y+2);
+      const top = [y-20,y+2,b+2,y-40,b+22].find(t =>
+        t>=0 && t+18<=height && !occupied.some(([l,ot,r,ob]) =>
+          left<r+2 && left+length+2>l && t<ob+2 && t+20>ot)) ?? fallback;
       occupied.push([left,top,left+length,top+18]);
       ctx.fillStyle = bad ? "#ef4444" : color;
       ctx.fillRect(left,top,length,18);
@@ -926,7 +1191,7 @@ function draw(time) {
   }
   boxes.sort((a,b) => Number(a.ann_id===selected)-Number(b.ann_id===selected));
   for (const a of boxes) {
-    outline(a.bbox_xyxy,colors[a.category],`${names[a.category]} ${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
+    outline(a.bbox_xyxy,colors[a.category],`${shortNames[a.category]} #${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
   }
   regions().forEach((box,i) => outline(box,colors.mask,"待打码 "+(i+1),false,false,true));
   if (drag?.kind==="draw" && drag.box) outline(drag.box,colors[tool],null,false,false,true);
@@ -950,24 +1215,28 @@ function draw(time) {
     ctx.fillText(label,left+7,pos+13,Math.max(1,w-14));
   }
   ctx.restore();
-  if (errors.size && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) paint();
 }
 function nextId(field) {
-  return anns().reduce((n,a) => Math.max(n,a[field]),0)+1;
+  const next = anns().reduce((n,a) => Math.max(n,a[field]),0)+1;
+  if (Number.isSafeInteger(next)) return next;
+  const used = new Set(anns().map(a => a[field]));
+  let free = 1;
+  while (used.has(free)) free++;
+  return free;
 }
-function snap(a) {
-  const b = a.bbox_xyxy;
-  if (a.category!=="head" || (b[0]>=.02 && b[1]>=.02 && b[2]<=.98 && b[3]<=.98)) return;
-  if (b[0]<.02) b[0]=0;
-  if (b[1]<.02) b[1]=0;
-  if (b[2]>.98) b[2]=1;
-  if (b[3]>.98) b[3]=1;
-  if (!a.truncated) toast("已贴边自动标记为残头");
+function snap(a,isNew=true) {
+  const b = a.bbox_xyxy, edge = .008;
+  if (a.category!=="head" || (b[0]>=edge && b[1]>=edge && b[2]<=1-edge && b[3]<=1-edge)) return;
+  if (b[0]<edge) b[0]=0;
+  if (b[1]<edge) b[1]=0;
+  if (b[2]>1-edge) b[2]=1;
+  if (b[3]>1-edge) b[3]=1;
+  if (!a.truncated) toast(isNew ? "已贴边自动标记为残头" : "调整后兽头贴边，已自动标记为残头");
   a.truncated = true;
 }
 function attach(a,parent) {
-  a.parent_ann_id = parent.ann_id;
-  a.instance_id = parent.instance_id;
+  a.parent_ann_id = parent?.ann_id ?? null;
+  a.instance_id = parent?.instance_id ?? nextId("instance_id");
   if (a.category==="head") {
     for (const eye of anns()) {
       if (eye.category==="eye" && eye.parent_ann_id===a.ann_id) eye.instance_id = a.instance_id;
@@ -983,7 +1252,7 @@ function available(parent,child) {
   return count<state.annotation_integrity.max_eyes_per_head;
 }
 // 批量整理只接受唯一候选。手绘时保留最近框规则，不把超出名额的孤框塞给旁边的角色。
-function adoptOrphans(target=null,beforeFirst=null) {
+function adoptOrphans(target=null,beforeFirst=null,initial=null) {
   const counts = {head:0,eye:0};
   for (const [childType,parentType] of [["head","body"],["eye","head"]]) {
     const pairs = [];
@@ -993,7 +1262,10 @@ function adoptOrphans(target=null,beforeFirst=null) {
       const [parent,second] = candidates(box,parentType);
       if (!parent || (target && target!==parent && target!==child)) continue;
       const d = distance(box,parent);
-      if (second && (!target || Math.abs(distance(box,second)-d)<1e-6)) continue;
+      if (second && (initial || !target || Math.abs(distance(box,second)-d)<1e-6)) continue;
+      // 调整已有框时，保留原本就在主体内的独立兽头。
+      if (initial && childType==="head" && contains(target===parent ? initial : parent.bbox_xyxy,
+          center(target===child ? initial : box))) continue;
       pairs.push({child,parent,d});
     }
     for (const {child,parent} of pairs.sort((a,b) => a.d-b.d)) {
@@ -1012,28 +1284,59 @@ function organize() {
   toast(`已整理 ${head} 个兽头、${eye} 只兽眼`);
 }
 function neckCrop(body,boxes=anns()) {
-  const [x,y,u] = body.bbox_xyxy;
+  const [x,top,u] = body.bbox_xyxy;
+  const ownHead = boxes.find(h => h.category==="head" && h.instance_id===body.instance_id);
+  if (ownHead) {
+    const [,y1,,y2] = ownHead.bbox_xyxy;
+    return top>y1+.30*(y2-y1);
+  }
   return boxes.some(head => {
     if (head.category!=="head") return false;
     const [l,t,r,b] = head.bbox_xyxy;
     const overlap = Math.min(u,r)-Math.max(x,l);
-    return y>t+.30*(b-t) && (head.instance_id===body.instance_id || overlap>=.5*Math.min(u-x,r-l));
+    return overlap>=.5*Math.min(u-x,r-l) && top>t+.30*(b-t) && top<=b+.15*(b-t) &&
+      !boxes.some(a => a.category==="body" && a.instance_id===head.instance_id);
   });
 }
-function finishBox(a) {
-  snap(a);
+function bodyMatches(body,head) {
+  const [x,y,u,v] = body.bbox_xyxy, [l,t,r,b] = head.bbox_xyxy;
+  return contains(body.bbox_xyxy,center(head.bbox_xyxy)) || (x<r && l<u && y<b && t<v);
+}
+function finishEye(a,isNew) {
+  const heads = candidates(a.bbox_xyxy,"head");
+  // 已选的父头只要仍在候选范围内，就保留人工归属。
+  const hadParent = !isNew && a.parent_ann_id!=null;
+  if (hadParent) {
+    const existing = heads.find(h => h.ann_id===a.parent_ann_id);
+    if (existing) return attach(a,existing);
+    a.parent_ann_id = null;
+  }
+  const eligible = heads.filter(h => available(h,a));
+  if (hadParent && eligible.length>1)
+    return toast("眼框移出原父头且存在多个候选，请按 Tab 指定父头","warning");
+  if (!eligible.length)
+    return toast(heads.length ? "范围内的兽头都已达到兽眼上限" : "补画兽头后将自动归属这只兽眼");
+  attach(a,eligible[0]);
+  if (heads.length>1) toast("多头重叠，按 Tab 可切换兽眼归属");
+}
+function finishBox(a,isNew=true,initial=null) {
+  snap(a,isNew);
   if (a.category==="eye") {
-    const heads = candidates(a.bbox_xyxy,"head");
-    const parent = heads[0];
-    if (parent && available(parent,a)) {
-      attach(a,parent);
-      if (heads.length>1) toast("多头重叠，按 Tab 可切换兽眼归属");
-    } else {
-      a.parent_ann_id = null;
-      toast(parent ? "最近的兽头已满，请检查兽眼或按 Tab 切换父头" : "补画兽头后将自动归属这只兽眼");
-    }
+    finishEye(a,isNew);
   } else {
-    const {eye,head} = adoptOrphans(a);
+    if (!isNew && a.category==="head" && a.parent_ann_id!=null) {
+      const body = anns().find(b => b.category==="body" && b.ann_id===a.parent_ann_id);
+      if (!body || !bodyMatches(body,a)) {
+        attach(a,null);
+        toast("兽头已移离原全身主体，已解除旧关联");
+      }
+    }
+    if (!isNew && a.category==="body") {
+      for (const h of anns()) {
+        if (h.category==="head" && h.parent_ann_id===a.ann_id && !bodyMatches(a,h)) attach(h,null);
+      }
+    }
+    const {eye,head} = adoptOrphans(a,null,initial);
     if (a.category==="body" && neckCrop(a)) toast("提示：全身主体 Body 建议从头顶完整包住兽头","warning");
     else if (eye) toast(`已自动归属 ${eye} 只兽眼到当前兽头`);
     else if (head) toast("已将兽头与所属兽眼归入全身主体");
@@ -1050,11 +1353,22 @@ function addBox(category,box) {
   const a = newBox(category,box,nextId("ann_id"),nextId("instance_id"));
   anns().push(a);
   selected = a.ann_id;
-  finishBox(a);
+  finishBox(a,true);
 }
 function cycleParent() {
   const a = current();
-  if (a?.category!=="eye") return toast("请先选择一个兽眼框");
+  if (a?.category==="head") {
+    const bodies = anns().filter(b => b.category==="body" && bodyMatches(b,a) &&
+      (b.ann_id===a.parent_ann_id || available(b,a)))
+      .sort((b,c) => distance(a.bbox_xyxy,b)-distance(a.bbox_xyxy,c));
+    const next = bodies[bodies.findIndex(b => b.ann_id===a.parent_ann_id)+1] ?? null;
+    if (!next && a.parent_ann_id==null) return toast("附近没有可关联的全身主体");
+    remember();
+    attach(a,next);
+    changed();
+    return toast(next ? `兽头 #${a.ann_id} 已关联全身主体 #${next.ann_id}` : `兽头 #${a.ann_id} 已设为独立兽头`);
+  }
+  if (a?.category!=="eye") return toast("请先选择兽眼或兽头框");
   const heads = candidates(a.bbox_xyxy,"head");
   if (!heads.length) return toast(`眼心不在任何兽头的 ${state.annotation_integrity.eye_in_head_expansion_ratio} 倍范围内，请检查框的位置`);
   const start = heads.findIndex(h => h.ann_id===a.parent_ann_id)+1;
@@ -1105,39 +1419,44 @@ function hit(point) {
   return anns().filter(a => contains(a.bbox_xyxy,point)).sort((a,b) => area(a)-area(b))[0];
 }
 function cursor(value) {
-  canvas.style.cursor = value || (space ? "grab" : tool==="select" ? "default" : "crosshair");
+  canvas.style.cursor = value || (space || tool==="select" ? "grab" : "crosshair");
 }
 canvas.onwheel = e => {
   e.preventDefault();
   if (!picture || drag || busy) return;
   const p = localPoint(e), pos = normalized(p,view());
   const delta = e.deltaY*(e.deltaMode===1 ? 16 : e.deltaMode===2 ? canvas.clientHeight : 1);
-  zoom = clamp(zoom*Math.exp(-delta*.0015),.5,4);
+  zoom = clamp(zoom*Math.exp(-delta*.0015),.5,10);
   const [x,y] = screen(pos,view());
   pan = [pan[0]+p[0]-x,pan[1]+p[1]-y];
   $("zoom").textContent = Math.round(zoom*100)+"%";
   paint();
 };
+canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
-  if (busy || !picture || drag || e.button>1) return;
+  if (busy || !picture || drag || e.button>2) return;
   e.preventDefault();
   canvas.focus({preventScroll:true});
   const px = localPoint(e), v = view(), start = normalized(px,v);
-  if (e.button===1 || space) {
+  if (e.button===1 || e.button===2 || space) {
     drag = {kind:"pan",origin:pan};
     cursor("grabbing");
   } else if (tool==="select") {
     const corner = handle(px,v);
     const a = corner ? current() : hit(start);
-    selected = a?.ann_id ?? null;
-    renderInspector();
-    updateTools();
-    paint();
-    if (!a) return;
-    drag = {kind:corner?"resize":"move",id:selected,initial:a.bbox_xyxy,anchor:corner?.anchor};
+    if (a) {
+      selected = a.ann_id;
+      renderInspector();
+      updateTools();
+      paint();
+      drag = {kind:corner?"resize":"move",id:selected,initial:a.bbox_xyxy,anchor:corner?.anchor,moved:!!corner};
+    } else {
+      drag = {kind:"pan",origin:pan,fromSelect:true,moved:false};
+      cursor("grabbing");
+    }
   } else {
     if (start.some(n => n<0 || n>1)) return;
-    drag = {kind:"draw"};
+    drag = {kind:"draw",span:[0,0]};
   }
   Object.assign(drag,{px,start,pointer:e.pointerId});
   canvas.setPointerCapture(e.pointerId);
@@ -1146,17 +1465,23 @@ canvas.onpointermove = e => {
   if (!picture) return;
   const px = localPoint(e), v = view(), point = normalized(px,v);
   if (!drag) {
-    if (tool==="select" && !space) cursor(handle(px,v)?.cursor || (hit(point) ? "move" : ""));
+    if (tool==="select" && !space) cursor(handle(px,v)?.cursor || (hit(point) ? "move" : "grab"));
     return;
   }
   if (e.pointerId!==drag.pointer) return;
   if (drag.kind==="pan") {
+    if (drag.fromSelect && !drag.moved && Math.hypot(px[0]-drag.px[0],px[1]-drag.px[1])>=3) drag.moved = true;
     pan = drag.origin.map((n,i) => n+px[i]-drag.px[i]);
   } else if (drag.kind==="move") {
+    if (!drag.moved) {
+      if (Math.hypot(px[0]-drag.px[0],px[1]-drag.px[1])<3) return;
+      drag.moved = true;
+    }
     const [x,y,u,b] = drag.initial;
     const dx = clamp(point[0]-drag.start[0],-x,1-u), dy = clamp(point[1]-drag.start[1],-y,1-b);
     drag.box = [x+dx,y+dy,u+dx,b+dy];
   } else {
+    if (drag.kind==="draw") drag.span = [Math.abs(px[0]-drag.px[0]),Math.abs(px[1]-drag.px[1])];
     drag.box = rect(drag.anchor || drag.start,point);
   }
   paint();
@@ -1174,10 +1499,20 @@ canvas.onlostpointercapture = canvas.onpointercancel = e => {
 canvas.onpointerup = e => {
   if (drag?.pointer!==e.pointerId) return;
   canvas.onpointermove(e);
-  const {kind,id,box,initial} = drag;
+  const {kind,id,box,initial,span,fromSelect,moved} = drag;
   cancelDrag();
+  if (kind==="pan") {
+    if (fromSelect && !moved && selected!=null) {
+      selected = null;
+      renderInspector();
+      updateTools();
+      paint();
+    }
+    return;
+  }
   if (!box || box[2]<=box[0] || box[3]<=box[1]) return;
   if (kind==="draw") {
+    if (!span || span[0]<4 || span[1]<4) return;
     if (tool==="mask") {
       if (regions().length>=64) return toast("每次最多 64 个区域，请先应用打码");
       pending.set(rec.image_id,[...regions(),box]);
@@ -1188,7 +1523,7 @@ canvas.onpointerup = e => {
     if (!a) return;
     remember();
     a.bbox_xyxy = box;
-    finishBox(a);
+    finishBox(a,false,initial);
   }
 };
 new ResizeObserver(paint).observe(canvas);
@@ -1298,8 +1633,8 @@ function setTool(next) {
 }
 function updateTools() {
   $("save").disabled = $("package").disabled = $("lint").disabled = !rec;
-  $("info").textContent = rec ? `${index+1} / ${state.records.length}　${rec.image_id}　${rec.width} × ${rec.height}` : "";
-  $("info").title = $("info").textContent;
+  $("info").textContent = rec ? `${index+1} / ${state.records.length}` : "";
+  $("info").title = rec ? `${index+1} / ${state.records.length} · ${rec.image_id} · ${rec.width} × ${rec.height}` : "";
   $("prev").disabled = adjacent(-1)<0;
   $("next").disabled = adjacent(1)<0;
   renderLayers();
@@ -1310,7 +1645,7 @@ function updateTools() {
   $("revert").disabled = !rec || !state.blur_undo_available[rec.image_id];
   for (const [id,btn] of controls) {
     if (["select","body","head","eye","mask"].includes(id)) btn.setAttribute("aria-pressed",String(id===tool));
-    btn.disabled = !rec || (id==="delete" && !current()) || (id==="parent" && current()?.category!=="eye") ||
+    btn.disabled = !rec || (id==="delete" && !current()) || (id==="parent" && !["eye","head"].includes(current()?.category)) ||
       (id==="undo" && !historyForImage().length) || (id==="negative" && !picture);
   }
 }
@@ -1320,9 +1655,15 @@ function changeBlur(undoBlur) {
     const image_id = rec.image_id;
     const data = undoBlur ? await api("/api/image/undo_blur",{image_id}) :
       await api("/api/image/blur",{image_id,mode:$("mode").value,strength:Number($("strength").value),regions:regions()});
-    if (!undoBlur) pending.delete(image_id);
+    if (!undoBlur) {
+      pending.delete(image_id);
+      // 仅能撤销最后一次打码。再次打码后，打码前的确认已无法恢复。
+      if (rec.privacy_scrubbed)
+        historyById.set(image_id,historyForImage().filter(step => !("privacy_status" in step)));
+    }
     rec.sha256 = data.sha256;
     rec.privacy_scrubbed = data.privacy_scrubbed;
+    rec.privacy_status = data.privacy_status;
     state.blur_undo_available[image_id] = data.blur_undo_available;
     state.record_lint[image_id] = data.lint;
     state.summary = data.summary;
@@ -1371,6 +1712,8 @@ function report(data) {
   }
   if (data.message) content.append(node("p",data.message,data.ok?"ok":"error"));
   if (data.package_name) {
+    if (data.unreviewed_count>0)
+      content.append(node("p",`包内有 ${data.unreviewed_count} 张图片尚未审核，提交前请复核。`,"warning"));
     if (warnings.some(r => r.code==="L2_UNSCRUBBED")) {
       $("title").textContent = "已生成本地检查包";
       content.append(node("p","含未复核的 L2 图片，请勿提交或分享。","warning"));
@@ -1403,24 +1746,25 @@ function help() {
     ["· / ~","全部模型显隐（数字 1 左侧的键），保留人工标注的显示状态"],
     ["1","人工标注显隐，包括当前编辑框与归属连线"],
     ["2–9","逐个切换模型对照层。采纳时替换本图标注，可撤销"],
-    ["V","选择框，拖动内部移动，拖动四角调整大小"],
+    ["V","选择框（拖动框移动、拖空白处平移画布，拖四角缩放）"],
     ["Q / W / E","绘制全身主体（含头）、兽头、兽眼。任意顺序均可，主体从头顶开始画"],
     ["M","开启或关闭路人打码。点击应用后写入脱敏副本，切换工具清空未应用区域"],
     ["N","打开难负例弹窗，按卡片上的数字选类，保存并跳下一张"],
-    ["Tab","切换所选兽眼的父头"],["T / O / B / S","边缘残头、遮挡、真实微糊、远景小目标"],
-    ["Del / Backspace","删除选中框"],["Ctrl+Z","撤销本图标注操作，最多 30 步。打码单独撤销"],
+    ["Tab","选中兽眼切换父头，选中兽头切换全身主体或解除关联"],["T / O / B / S","边缘残头、遮挡、真实微糊、远景小目标"],
+    ["Del / Backspace","删除选中框"],["Ctrl+Z","撤销标注或隐私确认，最多 30 步。打码单独撤销"],
     ["Ctrl+S","立即保存本图"],["A / ←　D / →","上一张 / 下一张，切图自动保存"],
     ["Enter","通过并跳到下一张"],["X","退回废片并跳到下一张，打包时自动排除"],
-    ["滚轮","以指针为中心缩放 50% 至 400%"],["空格 + 拖动 / 中键","平移画布"],
+    ["滚轮","以指针为中心缩放 50% 至 1000%"],["空格 / 右键 / 中键拖动","平移画布"],
     ["R","复位视图至适合窗口"],["Esc","关闭弹窗、取消绘制或退出打码并清空待打码框"],["?","打开快捷键帮助"]
   ];
   for (const [key,text] of rows) grid.append(node("kbd",key),node("span",text));
   content.append(grid);
 }
 const actions = {negative:chooseNegative,parent:cycleParent,delete:() => removeBox(selected),undo,reset:resetView};
+const toolTips = {select:"选择（拖空白处平移画布）",body:"全身主体（含头）",head:"兽头",eye:"兽眼",mask:"路人打码",negative:"困难负样本",parent:"切换归属",delete:"删除选中框",undo:"撤销标注",reset:"复位视图"};
 for (const [id,label,key,path] of tools) {
-  const el = button(label,actions[id] || (() => setTool(id)));
-  el.title = `${label} (${key})`;
+  const el = button(label || null,actions[id] || (() => setTool(id)));
+  el.title = `${toolTips[id] || label} (${key})`;
   if (path) el.prepend(icon(path));
   el.prepend(node("kbd",key));
   if (colors[id]) el.style.setProperty("--tool",colors[id]);
@@ -1473,9 +1817,24 @@ for (const [id,target,other] of [["showLeft","left","inspector"],["showRight","i
     $(target).classList.toggle("open");
   });
 }
+function resolveKey(e) {
+  const raw = typeof e.key === "string" ? e.key.toLowerCase() : "";
+  if (raw === "？") return "?";
+  if (raw && raw !== "process" && raw !== "unidentified" && raw !== "dead") return raw;
+  const code = e.code || "";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (code === "Backquote") return "`";
+  if (code === "Space") return " ";
+  if (code === "Slash" && e.shiftKey) return "?";
+  if (["Enter","Escape","Tab","Backspace","Delete","ArrowLeft","ArrowRight"].includes(code)) return code.toLowerCase();
+  return raw;
+}
 window.addEventListener("keydown",e => {
-  if (e.isComposing || closed) return;
-  const key = e.key.toLowerCase();
+  if (closed) return;
+  const input = e.target?.isContentEditable || e.target?.matches?.("input,select,textarea");
+  if (e.isComposing && input) return;
+  const key = resolveKey(e);
   const command = e.ctrlKey || e.metaKey;
   if (command && key==="s") e.preventDefault();
   if (busy) {
@@ -1503,7 +1862,6 @@ window.addEventListener("keydown",e => {
     return;
   }
   if (e.altKey || !state) return;
-  const input = e.target.isContentEditable || e.target.matches?.("input,select,textarea");
   const maskControl = tool==="mask" && (e.target===$("mode") || e.target===$("strength"));
   const switchTool = !command && ["m","v","q","w","e"].includes(key);
   if (input && !(maskControl && switchTool) && !(command && key==="s")) return;
@@ -1522,7 +1880,7 @@ window.addEventListener("keydown",e => {
   }
   if (key==="?") return help();
   if (!rec) return;
-  if (e.target.closest?.("button") && (key===" " || key==="enter")) return;
+  if (e.target?.closest?.("button") && (key===" " || key==="enter")) return;
   const allModels = e.code === "Backquote" || e.key === "`" || e.key === "~" || e.key === "·";
   const model = models().find(m => m.key===key);
   if (allModels || key==="1" || model) {
@@ -1534,7 +1892,7 @@ window.addEventListener("keydown",e => {
     return;
   }
   if (key==="tab") {
-    if (e.shiftKey || current()?.category!=="eye") return;
+    if (e.shiftKey || !["eye","head"].includes(current()?.category)) return;
     e.preventDefault();
     if (!e.repeat) cycleParent();
     return;
@@ -1563,7 +1921,7 @@ window.addEventListener("keydown",e => {
   }
 });
 window.addEventListener("keyup",e => {
-  if (e.key===" ") { space = false; cursor(); }
+  if (e.key===" " || e.code==="Space") { space = false; cursor(); }
 });
 window.addEventListener("blur",() => {
   space = false;
@@ -1576,6 +1934,7 @@ window.addEventListener("beforeunload",e => {
     e.returnValue = "";
   }
 });
+initLiquidGlass();
 start();
 </script>
 </body>
