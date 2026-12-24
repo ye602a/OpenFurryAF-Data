@@ -1685,34 +1685,32 @@ function checkFamily(boxes){
 
     def test_ui_first_visit_onboarding_guide_and_reopen(self):
         self.run_ui(r"""
-  // First visit auto-opens the 4-step guide and isolates canvas shortcuts while open.
-  check.equal($("guideDialog").open,true);
-  check.equal($("guideCounter").textContent,"1 / 4");
+  // First visit auto-opens the 5-step spotlight tour and isolates canvas shortcuts while open.
+  check.equal(guideOpen,true);
+  check.equal($("tourLayer").hidden,false);
+  check.equal($("guideCounter").textContent,"1 / 5");
   check.equal($("guidePrev").disabled,true);
   check.equal($("guideNext").textContent,"下一步");
   key("ArrowRight");
-  check.equal($("guideCounter").textContent,"2 / 4");
+  check.equal($("guideCounter").textContent,"2 / 5");
   $("guideNext").onclick();
-  check.equal($("guideCounter").textContent,"3 / 4");
+  check.equal($("guideCounter").textContent,"3 / 5");
   $("guideNext").onclick();
-  check.equal($("guideCounter").textContent,"4 / 4");
-  check.equal($("guideNext").textContent,"开始标注");
-  const step4Texts=[];
-  (function walk(el){
-    if(!el||typeof el!=="object") return;
-    if(typeof el.textContent==="string" && el.textContent) step4Texts.push(el.textContent);
-    for(const c of el.children||[]) walk(c);
-  })($("guideBody"));
-  check.ok(step4Texts.some(t=>t.includes("打包提交") && t.includes(".tar")));
+  check.equal($("guideCounter").textContent,"4 / 5");
+  $("guideNext").onclick();
+  check.equal($("guideCounter").textContent,"5 / 5");
+  check.equal($("guideNext").textContent,"开始标注！");
+  check.ok($("tourText").textContent.includes("打包提交") && $("tourText").textContent.includes(".tar"));
   $("guideMute").checked=true;
   $("guideNext").onclick();
-  check.equal($("guideDialog").open,false);
+  check.equal(guideOpen,false);
+  check.equal($("tourLayer").hidden,true);
   check.equal(storage.get("ofaf_studio_guide_v1"),"done");
   $("guideBtn").onclick();
-  check.equal($("guideDialog").open,true);
-  check.equal($("guideCounter").textContent,"1 / 4");
+  check.equal(guideOpen,true);
+  check.equal($("guideCounter").textContent,"1 / 5");
   key("Escape");
-  check.equal($("guideDialog").open,false);
+  check.equal(guideOpen,false);
 """, guide_seen=False)
 
 

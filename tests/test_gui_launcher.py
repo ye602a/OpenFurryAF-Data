@@ -317,18 +317,21 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
         actions = r"""
 (async()=>{
   for(let i=0;i<500 && !$("negatives").children.length;i++) await new Promise(r=>setTimeout(r,10));
-  // First visit auto-opens the 3-step Launcher onboarding guide.
-  check.equal($("guideDialog").open,true);
-  check.equal($("guideCounter").textContent,"1 / 3");
-  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"2 / 3");
-  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"3 / 3");
-  check.equal($("guideNext").textContent,"开始使用");
+  // First visit auto-opens the 4-step spotlight tour.
+  check.equal(guideOpen,true);
+  check.equal($("tourLayer").hidden,false);
+  check.equal($("guideCounter").textContent,"1 / 4");
+  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"2 / 4");
+  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"3 / 4");
+  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"4 / 4");
+  check.equal($("guideNext").textContent,"知道了，开始！");
   $("guideMute").checked=true;
   $("guideNext").onclick();
-  check.equal($("guideDialog").open,false);
+  check.equal(guideOpen,false);
+  check.equal($("tourLayer").hidden,true);
   check.equal(storage.get("ofaf_launcher_guide_v1"),"done");
-  $("guideBtn").onclick(); check.equal($("guideDialog").open,true);
-  $("guideSkip").onclick(); check.equal($("guideDialog").open,false);
+  $("guideBtn").onclick(); check.equal(guideOpen,true);
+  $("guideSkip").onclick(); check.equal(guideOpen,false);
   check.equal(location.search,"");
   check.equal(preset,"furry"); check.equal($("positive").textContent,"正样本");
   const chip=(id,value)=>$(id).children.find(b=>b.dataset.value===value);
@@ -400,6 +403,8 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
     check.equal(url.searchParams.get("preset"),"kiger");
     check.ok(url.searchParams.get("token"));
     check.equal($("openStudio").href,url.href);
+    check.equal($("openStudio").className,"primary");
+    check.equal($("run").className,"outline");
     check.equal($("direct").textContent,url.href);
     const response = await fetch(url);
     check.equal(response.status,200);
