@@ -7,7 +7,7 @@
 <title>OpenFurryAF Launcher · 本机启动器</title>
 <style>
 /* ============================================================================
-   FPW UIKIT — Obsidian (暗房红黑) & Liquid Glass · Design Spec by 折纸千野
+   Obsidian (暗房红黑) & Liquid Glass
    ============================================================================ */
 :root{
   color-scheme:dark;
@@ -185,9 +185,18 @@ dialog h2{font-size:15px}
 #settingsDialog .well{line-height:1.75;color:var(--muted)}
 #presetNegatives{color:var(--dim);font-size:12px}
 /* --- Game-Style Spotlight Coach-Mark Tour --- */
-#tourLayer{position:fixed;inset:0;z-index:90;pointer-events:auto}
-#tourSpot{position:fixed;border-radius:12px;border:2px solid var(--accent);box-shadow:0 0 0 9999px rgba(6,7,10,.78),0 0 0 4px rgba(224,68,38,.28),0 0 28px rgba(224,68,38,.36);pointer-events:none;transition:left .24s var(--ease),top .24s var(--ease),width .24s var(--ease),height .24s var(--ease)}
-#tourPop{position:fixed;width:min(340px,calc(100vw - 24px));background:rgba(22,22,26,.97);border:1px solid var(--border-rim);border-radius:14px;padding:14px 15px;box-shadow:var(--shadow-floating);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);transition:left .24s var(--ease),top .24s var(--ease)}
+@keyframes tourBreath{
+  0%,100%{border-color:rgba(255,112,84,.96);box-shadow:0 0 0 3px rgba(224,68,38,.48),0 0 22px rgba(255,96,64,.55),0 0 0 9999px rgba(6,7,10,.78)}
+  50%{border-color:#ffc2b3;box-shadow:0 0 0 6px rgba(255,104,74,.68),0 0 40px rgba(255,96,64,.82),0 0 0 9999px rgba(6,7,10,.78)}
+}
+@keyframes tourRipple{
+  0%{inset:-2px;opacity:.92;border-width:2.5px;box-shadow:0 0 12px rgba(255,104,74,.6)}
+  100%{inset:-20px;opacity:0;border-width:1px;box-shadow:0 0 26px rgba(255,104,74,0)}
+}
+#tourLayer{position:fixed;inset:0;overflow:hidden;z-index:90;pointer-events:auto}
+#tourSpot{position:absolute;border-radius:12px;border:2px solid var(--accent);box-shadow:0 0 0 4px rgba(224,68,38,.48),0 0 26px rgba(255,96,64,.58),0 0 0 9999px rgba(6,7,10,.78);pointer-events:none;transition:left .24s var(--ease),top .24s var(--ease),width .24s var(--ease),height .24s var(--ease);animation:tourBreath 2.1s ease-in-out infinite}
+#tourSpot::after{content:"";position:absolute;inset:-2px;border-radius:inherit;border:2px solid rgba(255,118,88,.92);pointer-events:none;animation:tourRipple 1.9s cubic-bezier(.16,.84,.44,1) infinite}
+#tourPop{position:absolute;max-height:calc(100% - 24px);overflow:auto;width:min(340px,calc(100vw - 24px));background:rgba(22,22,26,.97);border:1px solid var(--border-rim);border-radius:14px;padding:14px 15px;box-shadow:var(--shadow-floating);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);transition:left .24s var(--ease),top .24s var(--ease)}
 .tour-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .tour-title{font-size:14px;font-weight:700;color:var(--ink);margin:0 0 6px}
 .tour-text{font-size:12.5px;line-height:1.58;color:var(--muted);margin:0}
@@ -332,10 +341,12 @@ dialog h2{font-size:15px}
             <button aria-pressed="false" data-value="hard_negative">困难负样本</button>
           </div>
           <div id="negatives" class="chips" hidden></div>
-          <div class="line section"><h2>场景标签</h2><small>至少选一项</small></div>
-          <div id="scenes" class="chips"></div>
           <div class="line section"><h2>画风标签</h2><small>可多选</small></div>
           <div id="styles" class="chips"></div>
+          <details class="section" id="sceneFold">
+            <summary id="sceneSummary">场景标签 <small>至少一项 · 默认：漫展室内</small></summary>
+            <div id="scenes" class="chips" style="margin-top:8px"></div>
+          </details>
         </section>
         <details class="block">
           <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5M4 4v5m16-5h-5m5 0v5M4 20h5m-5 0v-5m16 5h-5m5 0v-5M8 8h8v8H8z"/></svg>已有预标导入 <small>可选</small></summary>
@@ -496,15 +507,16 @@ function saveGuidePreference() {
   try { localStorage.setItem(guideKey,"done"); } catch { /* ignore restricted storage */ }
 }
 function positionTour(targetEl) {
-  const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
+  const layer = $("tourLayer");
+  const vw = layer.clientWidth || window.innerWidth || 1280, vh = layer.clientHeight || window.innerHeight || 800;
   const spot = $("tourSpot"), pop = $("tourPop");
   const r = targetEl?.getBoundingClientRect ? targetEl.getBoundingClientRect() : null;
   const pad = 7;
-  const hasRect = r && (r.width>0 || r.height>0);
-  const sx = hasRect ? Math.max(4,r.left-pad) : Math.round(vw/2-180);
-  const sy = hasRect ? Math.max(4,r.top-pad) : Math.round(vh/2-80);
-  const sw = hasRect ? Math.min(vw-8,r.width+pad*2) : 360;
-  const sh = hasRect ? Math.min(vh-8,r.height+pad*2) : 120;
+  const hasRect = r && r.width>0 && r.height>0;
+  const sx = Math.max(4, Math.min(vw-12,hasRect ? r.left-pad : vw/2-180));
+  const sy = Math.max(4, Math.min(vh-12,hasRect ? r.top-pad : vh/2-80));
+  const sw = Math.max(4,Math.min(vw-4,hasRect ? r.left+r.width+pad : vw/2+180)-sx);
+  const sh = Math.max(4,Math.min(vh-4,hasRect ? r.top+r.height+pad : vh/2+60)-sy);
   if (spot.style) {
     spot.style.left = sx+"px"; spot.style.top = sy+"px";
     spot.style.width = sw+"px"; spot.style.height = sh+"px";
@@ -515,6 +527,7 @@ function positionTour(targetEl) {
   else if (sx-gap-pw >= 10) { px = sx-gap-pw; py = Math.max(12,Math.min(vh-ph-12,sy)); }
   else if (sy+sh+gap+ph <= vh-10) { px = Math.max(12,Math.min(vw-pw-12,sx)); py = sy+sh+gap; }
   else { px = Math.max(12,Math.min(vw-pw-12,sx)); py = Math.max(12,sy-ph-gap); }
+  py = Math.max(12,Math.min(vh-ph-12,py));
   if (pop.style) { pop.style.left = Math.round(px)+"px"; pop.style.top = Math.round(py)+"px"; }
 }
 function renderGuide() {
@@ -693,6 +706,7 @@ function syncBarButtons() {
   else $("run").textContent = hasStudio ? "新建另一批入库" : "开始脱敏入库并进入工作台";
 }
 function studio(url) {
+  if (url && !localSession(url)) throw new Error("无效的工作台链接。");
   active = url;
   if (url) {
     // Each port has separate storage. Explicit furry also overrides an old Kiger choice.
@@ -700,13 +714,21 @@ function studio(url) {
     link.searchParams.set("preset",preset);
     url = link.href;
   }
-  $("session").textContent = url ? "工作台运行中" : "本机服务";
-  for (const id of ["openStudio","direct"]) {
-    $(id).hidden = !url;
-    if (url) $(id).href = url;
-    else $(id).removeAttribute("href");
+  const desktop = !!cfg?.desktop_mode;
+  $("session").textContent = url ? "工作台运行中" : (desktop ? "桌面模式" : "本机服务");
+  $("openStudio").hidden = !url;
+  $("direct").hidden = !url || desktop;
+  if (url) {
+    $("openStudio").href = url;
+    if (desktop) $("direct").removeAttribute("href");
+    else $("direct").href = url;
+    if (desktop) $("openStudio").removeAttribute("target");
+    else $("openStudio").setAttribute("target","_blank");
+  } else {
+    $("openStudio").removeAttribute("href");
+    $("direct").removeAttribute("href");
   }
-  $("direct").textContent = url || "";
+  $("direct").textContent = desktop ? "" : (url || "");
   syncBarButtons();
 }
 function choose(group, target, multi=false) {
@@ -747,10 +769,20 @@ function missing() {
   }
   return "";
 }
+function updateSceneSummary() {
+  const sum = $("sceneSummary");
+  if (!sum) return;
+  const chosen = Array.from($("scenes").children).filter(b => b.getAttribute("aria-pressed")==="true").map(b => b.textContent);
+  sum.replaceChildren(
+    node("span", "场景标签 "),
+    node("small", chosen.length ? `已选：${chosen.join(" / ")}` : "请至少选一项", chosen.length ? "" : "warning")
+  );
+}
 function update() {
   const tier = selected("tiers")[0];
   $("tierStatus").textContent = tier==="L2_public_scrubbed" ? "当前 L2" : "当前 L1";
   $("tierStatus").className = tier==="L2_public_scrubbed" ? "warning small" : "small";
+  updateSceneSummary();
   $("add").disabled = rows().length + Number(!!value("qc"))>=8;
   $("openPicker").disabled = busy || !cfg || !value("inputDir");
   updateOutputPreview();
@@ -1000,7 +1032,8 @@ $("run").onclick = async () => {
         `下一步请在工作台完成标框或审核，点右上角「打包提交」后，.tar 交付包会生成在同一目录。`;
       $("nextStep").hidden = false;
     } else status("工作台已启动 · "+data.manifest_path,"ok");
-    window.open($("openStudio").href,"_blank","noopener,noreferrer");
+    if (cfg?.desktop_mode) window.location.assign($("openStudio").href);
+    else window.open($("openStudio").href,"_blank","noopener,noreferrer");
   } catch (e) {
     const r = e.result?.ingest_result;
     if (r) { $("manifest").value = r.manifest_path; update(); }
@@ -1281,6 +1314,7 @@ window.addEventListener("keydown",e => {
   else if (k==="x" || k==="2") { e.preventDefault(); markFocused("reject",true); }
   else if (k==="u" || k==="3") { e.preventDefault(); markFocused("maybe",true); }
 });
+window.ofafCanClose = () => true;
 $("exit").onclick = async () => {
   if (!confirm("将关闭启动器和当前工作台。请先保存标注，关闭后无法撤销打码。确认退出？")) return;
   lock(true);
@@ -1289,6 +1323,10 @@ $("exit").onclick = async () => {
     document.body.replaceChildren(node("main","启动器与工作台已安全关闭，可以关闭此页面。","ok"));
   } catch (e) { lock(false); status(e.message,"error"); }
 };
+function localSession(url) {
+  const match = typeof url==="string" && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/\?token=[A-Za-z0-9_-]+$/.exec(url);
+  return match && Number(match[1])<=65535 ? url : null;
+}
 async function start() {
   try {
     cfg = await api("config");

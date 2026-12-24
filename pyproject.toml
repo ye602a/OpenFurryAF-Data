@@ -14,6 +14,11 @@ dependencies = [
   "numpy>=1.24.0",
 ]
 
+[project.optional-dependencies]
+desktop = [
+  "pywebview>=5.0",
+]
+
 [project.scripts]
 ofaf = "openfurryaf_data.cli:main"
 
@@ -22,5 +27,5 @@ packages = ["openfurryaf_data", "openfurryaf_data.schemas"]
 package-dir = { "" = "src", "openfurryaf_data.schemas" = "schemas" }
 
 [tool.setuptools.package-data]
-"openfurryaf_data" = ["assets/*.html"]
+"openfurryaf_data" = ["assets/*.html", "assets/*.ico"]
 "openfurryaf_data.schemas" = ["bucket_policy.example.json"]

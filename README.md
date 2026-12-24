@@ -26,7 +26,7 @@
 | :--- | :--- |
 | 统一的 `Body(含头) / Head / Eye` 标注规范与 10 大类困难负样本 SOP | **绝不把真实照片上传公开 GitHub**（真实图片仅在 Tier 2 受控池流转） |
 | **AI Agent 友好工作流**：向 Agent 提供照片路径并确认授权后，自动脱敏并拉起全中文标注工作台 | **绝不用于**任何生成式 AI（不生图、不修图、不学画风、不还原图像） |
-| 面向兽装痛点深度优化的本地浏览器全中文标注与路人打码工作台（`ofaf studio`） | **绝不做**毛主 CN 名称识别 / 实名身份检索库，仅用不可反查匿名集群 ID |
+| 面向兽装痛点深度优化的独立桌面应用（`OpenFurryAF.exe` / `ofaf desktop`）与离线中文标注工作台（`ofaf studio`） | **绝不做**毛主 CN 名称识别 / 实名身份检索库，仅用不可反查匿名集群 ID |
 | 100% 净室入库脱敏、场次防泄漏、匿名降权、有效桶配比审计与 YOLO/COCO 导出 | **不涉及**任何单一品牌的机内固件逆向、NPU 编译、模型烧录或联调 |
 
 ---
@@ -69,7 +69,8 @@ OpenFurryAF-Data/
 ├── examples/
 │   ├── sample_manifest.jsonl          # 100% 合成虚拟示例数据清单
 │   └── build_synthetic_demo.py        # 30 秒生成 6 张零真图纯合成体验包（含模型对照层）
-├── src/openfurryaf_data/              # CLI、数据处理模块、本地服务与内嵌工作台
+├── src/openfurryaf_data/              # CLI、数据处理模块、本地服务、原生桌面端与内嵌工作台
+├── scripts/                           # Windows 独立可执行程序 OpenFurryAF.exe 一键打包脚本
 ├── tools/                             # 净室 CLI 工具箱与 ofaf studio 中文工作台使用说明
 └── tests/                             # 自动化与 python -O 红队门禁单测
 ```
@@ -100,18 +101,32 @@ python examples/build_synthetic_demo.py --out ../ofaf_synthetic_demo
 ofaf studio --manifest ../ofaf_synthetic_demo/raw_manifest.jsonl --model-labels "DemoModel=../ofaf_synthetic_demo/demo_model_overlay.jsonl"
 ```
 
-### 方式一：图形启动台（推荐给摄影师 / 非命令行用户）
+### 方式一：独立桌面版 `OpenFurryAF.exe`（强烈推荐给摄影师 / 标注员）
 
-Windows 可直接双击仓库根目录 **`launch_studio.bat`**，或运行：
+面向非命令行用户提供**原生暗色桌面软件**——**无黑框命令行、无浏览器网址栏、关闭窗口自动退出本机服务**：
+
+- **直接下载使用（Windows）**：前往本仓库 [Releases](https://github.com/ye602a/OpenFurryAF-Data/releases) 下载 `OpenFurryAF.exe` 双击即用（依赖 Windows 10/11 自带 WebView2 运行时；未签名可执行文件首次打开如遇 SmartScreen 提示，点「更多信息 → 仍要运行」即可）。
+- **从源码运行或自构建 `.exe`**：
+
+```bash
+pip install ".[desktop]"
+ofaf desktop
+# 如需在本地自行打包单文件 dist/OpenFurryAF.exe（需额外安装 pyinstaller）：
+python scripts/build_desktop_exe.py --clean
+```
+
+内置**万级原片原地预览选片**（不搬不复制原片、本机缩略图缓存、`P/U/X/Space` 键盘快筛）、**多线程高速 RAW 内嵌图提取**（`≥1280px` 硬门禁 + 自动转正去元数据）、**自动建批次子目录**、**聚光新手引导**、单窗口无缝切换标注工作台与「`← 返回批次`」，顶部「设置」支持在 `兽装 Furry` 与 `Kiger` 预设间切换。
+
+### 方式二：本地浏览器启动台（跨平台 macOS / Linux / Windows）
 
 ```bash
 pip install .
 ofaf gui --open
 ```
 
-启动台采用与工作台统一的暗房界面，支持弹窗选原片目录（含可选 RAW 最大内嵌高清图提取，`≥1280px` 硬门禁 + 自动转正去元数据）、一键脱敏入库并挂载最多 8 组外部模型预测结果进入标注页；顶部「设置」支持在 `兽装 Furry` 与 `Kiger` 预设间切换。
+（Windows 源码用户也可继续双击 `launch_studio.bat` 启动本机浏览器版；如需手动复制链接而不自动弹浏览器，省略 `--open` 即可。）
 
-### 方式二：命令行 `ofaf`（推荐给开发者 / AI Agent）
+### 方式三：命令行 `ofaf`（推荐给开发者 / AI Agent）
 
 ```bash
 pip install .

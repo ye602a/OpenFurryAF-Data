@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import socket
 import tarfile
@@ -462,7 +463,8 @@ class StudioServer(_LocalServer):
     def __init__(self, manifest_path: Path, *, images_dir: Path | None = None,
                  qc_hints: Path | None = None, policy_path: Path | None = None,
                  model_labels: list[str] | None = None,
-                 host: str = "127.0.0.1", port: int = 0):
+                 host: str = "127.0.0.1", port: int = 0,
+                 desktop_mode: bool = False, launcher_url: str | None = None):
         if host != "127.0.0.1":
             raise PathSafetyError("工作台仅允许绑定 127.0.0.1。")
         if type(port) is not int or not 0 <= port <= 65535:
@@ -476,6 +478,15 @@ class StudioServer(_LocalServer):
         self.manifest_path = manifest_path.resolve()
         self.images_dir = (images_dir or self.manifest_path.parent / "images").absolute()
         check_output_dir(self.images_dir)
+        self.desktop_mode = bool(desktop_mode)
+        if launcher_url is not None:
+            match = isinstance(launcher_url, str) and re.fullmatch(
+                r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/\?token=[A-Za-z0-9_-]+", launcher_url
+            )
+            if not match or int(match[1]) > 65535:
+                raise PathSafetyError("启动器链接必须为有效的本机回环地址。")
+        self.launcher_url = launcher_url if self.desktop_mode else None
+        self.closing = threading.Event()
         self.bounds = _policy(policy_path)
         records = self._records(validate_drafts=True)
         self.hints = {}
@@ -532,7 +543,8 @@ class StudioServer(_LocalServer):
                 "model_overlays": self.overlays, "qc_hint_slot": self.qc_hint_slot,
                 "record_lint": issues, "qc_hints": self.hints, "summary": summary,
                 "blur_undo_available": {r["image_id"]: self._can_undo(r) for r in records},
-                "taxonomy": _TAXONOMY, "annotation_integrity": self.bounds}
+                "taxonomy": _TAXONOMY, "annotation_integrity": self.bounds,
+                "desktop_mode": self.desktop_mode, "launcher_url": self.launcher_url}
 
     def _can_undo(self, record):
         previous = self.backups.get(record["image_id"])
@@ -848,9 +860,17 @@ class _Handler(_LocalHandler):
         data = self._body()
         if path == "/api/shutdown":
             _fields(data, set())
-            threading.Thread(target=server.shutdown, daemon=True).start()
-            return self._send(200, {"ok": True, "message": "工作台已安全关闭。"})
+            with server.lock:
+                server.closing.set()
+            try:
+                self._send(200, {"ok": True, "message": "工作台已安全关闭。"})
+                self.wfile.flush()
+            finally:
+                server.shutdown()
+            return
         with server.lock:
+            if server.closing.is_set():
+                raise OfaError("工作台正在退出。")
             if path in ("/api/record/save", "/api/image/blur", "/api/image/undo_blur"):
                 status, result = 200, server.edit(path, data, if_match=self.headers.get("If-Match"))
             elif path in ("/api/lint", "/api/package"):

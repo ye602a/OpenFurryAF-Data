@@ -1,6 +1,6 @@
 # OpenFurryAF-Data 项目进度与路线图
 
-> **更新日期**：2026-12-24 · **当前基线**：已正式发布 **`v0.1.1`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.1.1`），新增品牌中立 RAW 最大内嵌高清图入库、FPW UIKIT 本地启动台（`ofaf gui` / `launch_studio.bat`）、工作台 `G` 键缩略图网格总览与 `兽装 Furry / Kiger` 主题预设切换，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
+> **更新日期**：2026-12-24 · **当前基线**：已发布 **`v0.2.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.2.0`），并已在 `main` 补齐 **Windows 独立原生桌面版 `OpenFurryAF.exe` / `ofaf desktop`**（无黑框/无浏览器地址栏/原生目录选择器/单窗口切换）、万级原片原地选片、多线程定点 RAW 脱敏、游戏式聚光新手引导与工作台右侧栏重构，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
 
 ---
 
@@ -23,7 +23,8 @@
 
 ### 3. 100% 净室 CLI 工具箱（`openfurryaf_data` / `ofaf`）
 - [x] `ingest` / `withdraw`：坏图拦截、EXIF 物理转正、元数据全清、`2048px`（可配置 `1280–2560px`）等比缩放、强制 `L1/L2` 授权门禁、`--include-raw` 提取 NEF/ARW/CR3/RAF 等最大内嵌高清预览（`≥1280px` 硬门禁 + 主头转正）、`--with-labels` 同步带标转正入库（YOLO/COCO/X-AnyLabeling）与按场次撤回
-- [x] `gui` / `launch_studio.bat`：本机 FPW UIKIT 图形启动台，支持原生弹窗选目录、自动识别 RAW、一键脱敏入库并挂载 1–8 组外部模型对照进入工作台，顶部「设置」支持 `兽装 Furry / Kiger` 预设切换
+- [x] `desktop` / `OpenFurryAF.exe`：基于 `pywebview`（Windows WebView2）与 `PyInstaller` 的独立单文件桌面应用，无命令行黑框与浏览器地址栏、支持原生目录选择框、单窗口无缝切换启动台与工作台及关闭前草稿保存保护（附 `scripts/build_desktop_exe.py` 与 Release 自动构建流）
+- [x] `gui` / `launch_studio.bat`：本机图形启动台，支持原生弹窗选目录、万级原片原地预览选片（`P/U/X/Space` 键盘筛片 + 隔离本机缩略图缓存）、自动建 `batch_<场次号>` 子目录、多线程并行脱敏进度与取消、自动识别 RAW 并挂载 1–8 组外部模型对照进入工作台，顶部「设置」支持 `兽装 Furry / Kiger` 预设切换
 - [x] `import`：兼容导入 `YOLO / COCO / X-AnyLabeling`，眼框归属不明时中止并交人工复核
 - [x] `lint`：全量 Schema/几何/`≤2` 眼/`1.15×` 父头/负样本零框/全身漏头非阻断提醒/`--render-qc` 抽样渲染
 - [x] `split-dedup`：精确去重、轻量视觉指纹与外部向量 SPI、可选收缩白化去偏、`union-find` 跨场次防泄漏、`--lock-eval` 评测集锁定与高频角色平滑降权
@@ -33,7 +34,7 @@
 - [x] `examples/build_synthetic_demo.py`：30 秒生成 6 张零真图纯合成体验包（含多人/L2/残头/难负例/对照模型层），方便外部开发者无门槛试用工具链
 
 ### 4. 全中文离线标注与审核工作台（`ofaf studio`）
-- [x] 零外链 CDN、零 `innerHTML`、FPW UIKIT Obsidian 暗房界面与单行自适应折射液态玻璃 HUD
+- [x] 零外链 CDN、零 `innerHTML`、Obsidian 暗房界面与单行自适应折射液态玻璃 HUD
 - [x] 双向自动父子归属 + 拖动保护 + `Head → Body` `Tab` 切归属与脱离 +「整理父子归属」按钮、`全身主体（含头）` 提醒、L2 三态隐私复核与局部打码（`M` / `Esc`）、大圆角风格/场景卡片、`N` 键 10 类难负例选卡
 - [x] Windows 中文输入法物理键位兜底、`V` 选择模式左键/右键拖动画布、画框/拖动防误触死区、最大 1000% 缩放
 - [x] 多模型对照与极速审核：`·` 显隐全部模型、`1` 人工标注、`2–9` 多模型叠层（最多 8 组）+ 一键采纳与 `Ctrl+Z` 恢复、`Enter` 通过下一张 / `X` 退回废片

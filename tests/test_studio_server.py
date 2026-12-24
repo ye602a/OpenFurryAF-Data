@@ -356,6 +356,75 @@ function checkFamily(boxes){
                                          GUIDE_SEEN="1" if guide_seen else "0"))
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
+    def test_desktop_launcher_validation_and_navigation(self):
+        from openfurryaf_data.launcher_server import LauncherServer
+
+        for invalid in ("https://example.invalid/", "http://localhost:8000/?token=a",
+                        "http://127.0.0.1:0/?token=a", "http://127.0.0.1:65536/?token=a",
+                        "http://127.0.0.1:80@other/?token=a", "http://127.0.0.1:80/?token=a#b"):
+            with self.subTest(invalid=invalid), self.assertRaises(PathSafetyError):
+                StudioServer(self.manifest, desktop_mode=True, launcher_url=invalid)
+        with LauncherServer(desktop_mode=True) as desk:
+            thread = threading.Thread(target=desk.serve_forever, args=(.02,))
+            thread.start()
+            try:
+                opened = desk.open_batch({"manifest_path": str(self.manifest)}, ingest=False)
+                self.run_ui("""
+  const moves=[];
+  location.assign=url=>moves.push(url);
+  check.equal($("backLauncher").hidden,false);
+  const target=state.launcher_url;
+  state.launcher_url="https://example.invalid/";
+  $("backLauncher").onclick();
+  check.deepEqual(moves,[]);
+  state.launcher_url=target;
+  sceneFold.open=true;
+  const buttonIndex=state.taxonomy.scene_tags.findIndex(t=>!rec.scene_tags.includes(t.id));
+  sceneFold.children[1].children[buttonIndex].onclick();
+  check.ok(sceneFold.open);
+  check.match(sceneFold.firstChild.textContent,/已选 2/);
+  await flush();
+  check.ok(sceneFold.open);
+  go(1); await ready(()=>index===1 && picture);
+  check.match(sceneFold.firstChild.textContent,/已选 1/);
+  check.ok(sceneFold.open);
+  pending.set(rec.image_id,[[0,0,1,1]]);
+  $("backLauncher").onclick();
+  check.equal(window.ofafCanClose(),false);
+  check.deepEqual(moves,[]);
+  pending.clear(); modal.close();
+  rec.scene_tags=["invalid_scene"]; changed();
+  $("backLauncher").onclick();
+  await ready(()=>failure);
+  check.equal(closed,false);
+  check.deepEqual(moves,[]);
+  modal.close();
+  check.equal(window.ofafCanClose(),false);
+  await ready(()=>failure);
+  check.equal(closed,false);
+  modal.close();
+  rec.scene_tags=["convention_indoor"]; changed();
+  $("backLauncher").onclick();
+  await ready(()=>closed);
+  check.deepEqual(moves,[target]);
+  check.equal((await fetch(target)).status,200);
+""", opened["studio_url"])
+                self.assertEqual(read_jsonl(self.manifest)[1]["scene_tags"], ["convention_indoor"])
+                self.run_ui("""
+  const moves=[];
+  location.assign=url=>moves.push(url);
+  rec.scene_tags=["convention_indoor"]; changed();
+  check.equal(window.ofafCanClose(),false);
+  await ready(()=>!dirty);
+  await exclusive(shutdown);
+  check.deepEqual(moves,[state.launcher_url]);
+  check.equal((await fetch(moves[0])).status,200);
+""", opened["studio_url"])
+                self.assertIsNone(desk.config()["studio_url"])
+            finally:
+                desk.shutdown()
+                thread.join(5)
+
     def test_preset_url_auth_and_storage_priority(self):
         query = "?token=" + self.server.token + "&preset=kiger"
         self.assertEqual(request(self.port, "/" + query)[0], 200)

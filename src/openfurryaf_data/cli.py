@@ -36,7 +36,7 @@ def _parser() -> _Parser:
 
     def command(name, help_text, *, out=None, policy=False):
         p = commands.add_parser(name, help=help_text, description=help_text)
-        if name not in ("ingest", "gui", "verify-watermark"):
+        if name not in ("ingest", "gui", "desktop", "verify-watermark"):
             p.add_argument("--manifest", dest="manifest_path", required=True, type=Path)
         if out:
             p.add_argument("--out", dest=out, type=Path, required=True,
@@ -156,6 +156,9 @@ def _parser() -> _Parser:
                          help="启动后自动打开浏览器。默认仅打印本机链接。")
         sub.add_argument("--no-open", dest="open_browser", action="store_false",
                          help="仅打印本机链接，兼容已有脚本。")
+    desk = command("desktop", "以独立原生桌面窗口运行 OpenFurryAF（无浏览器地址栏，关闭窗口自动退出本机服务）。")
+    desk.add_argument("--host", default="127.0.0.1", help="仅允许 127.0.0.1。")
+    desk.add_argument("--port", type=int, default=0, help="默认由系统分配空闲端口。")
     return parser
 
 
@@ -357,6 +360,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             options = _parser().parse_args(argv)
             command = options.command
+            if command == "desktop":
+                from .desktop import launch_desktop
+
+                code = launch_desktop(host=options.host, port=options.port)
+                if machine:
+                    print(canonical_json_dumps({"ok": code == 0, "desktop_mode": True, "exit_code": code}))
+                return code
             if command in ("studio", "gui"):
                 return _serve(options, machine)
             result = _run(**vars(options))

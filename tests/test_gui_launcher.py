@@ -283,8 +283,9 @@ class LauncherTests(unittest.TestCase):
         script, = re.findall(r"<script>(.*?)</script>", page, re.S)
         dom = r"""
 const check = require("node:assert/strict"), location = new URL(process.env.LAUNCHER_URL);
-const history = {replaceState(){location.search="";}}, launched = [];
-const listeners={}, window = {open(url){launched.push(url);},addEventListener(k,h){listeners[k]=h;}}, confirm = ()=>true;
+const history = {replaceState(){location.search="";}}, launched = [], assigned = [];
+location.assign=url=>assigned.push(url);
+const listeners={}, window = {location,open(url){launched.push(url);},addEventListener(k,h){listeners[k]=h;}}, confirm = ()=>true;
 const fetch = (path,opts)=>global.fetch(new URL(path,location),opts);
 const storage = new Map();
 const localStorage = {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
@@ -360,6 +361,16 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
   $("outputDir").value=process.env.OUTPUT_DIR;
   $("shootId").value="shoot_demo01"; $("maxEdge").value="2048"; $("orientation").value="transposed";
   check.equal(missing(),"");
+  const scene=chip("scenes","convention_indoor");
+  scene.onclick();
+  check.match(missing(),/场景/);
+  check.ok($("run").disabled);
+  check.equal($("sceneSummary").children[1].className,"warning");
+  $("presetFurry").onclick(); $("presetKiger").onclick();
+  check.deepEqual(selected("scenes"),[]);
+  scene.onclick();
+  check.ok($("sceneSummary").children[1].textContent.includes(scene.textContent));
+  check.equal(missing(),"");
   $("pickerSubfolders").checked=true; $("lightbox").hidden=true;
   await $("openPicker").onclick();
   check.equal(pickerPageData.total,1);
@@ -417,6 +428,16 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
   check.equal(new URL($("direct").href).searchParams.get("preset"),"furry");
   check.equal(kig.textContent,"Kig 面具风"); check.equal(human.textContent,"真人/漫展路人/非兽装Coser");
   check.equal(storage.get("ofaf_domain_preset"),"furry");
+  cfg.desktop_mode=true;
+  await $("run").onclick();
+  check.equal(launched.length,2);
+  check.deepEqual(assigned,[$("openStudio").href]);
+  check.equal($("openStudio").target,undefined);
+  check.ok($("direct").hidden);
+  check.equal($("direct").href,undefined);
+  check.equal($("direct").textContent,"");
+  check.equal((await fetch(assigned[0])).status,200);
+  check.throws(()=>studio("https://example.invalid/"));
   localStorage.getItem=localStorage.setItem=()=>{throw Error("restricted");};
   check.equal(storedPreset(),"furry"); $("presetKiger").onclick(); check.equal(preset,"kiger");
 })().catch(error=>{console.error(error);process.exitCode=1;});
@@ -434,7 +455,7 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
     def test_ui_offline_and_javascript(self):
         for name in ("launcher_ui.html", "studio_ui.html"):
             page = (ASSETS / name).read_bytes()
-            self.assertNotRegex(page, rb"(?i)https?://|innerHTML|\beval\s*\(")
+            self.assertNotRegex(page, rb"(?i)https?://|innerHTML|outerHTML|\beval\s*\(")
             scripts = re.findall(rb"<script>(.*?)</script>", page, re.S)
             self.assertTrue(scripts)
             if node := shutil.which("node"):
@@ -604,3 +625,144 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
             with self.assertRaises(SchemaValidationError):
                 slow.result(timeout=5)
         self.assertEqual(self.server.picker_page({"session_id": latest["session_id"]})["total"], 1)
+
+    def test_desktop_cli_validation_and_json(self):
+        for args, error in ((["--host", "localhost"], "PATH_UNSAFE"),
+                            (["--port", "-1"], "INVALID_ARGUMENT"),
+                            (["--port", "65536"], "INVALID_ARGUMENT"),
+                            (["--port", "invalid"], "INVALID_ARGUMENT"),
+                            ([], "DESKTOP_RUNTIME_MISSING")):
+            with self.subTest(args=args), patch.dict(sys.modules, webview=None), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                code = main(["desktop", "--json", *args])
+                data = json.loads(out.getvalue())
+                self.assertEqual((code, data["error_code"]), (data["exit_code"], error))
+        with patch("openfurryaf_data.desktop.launch_desktop", return_value=0), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(main(["--json", "desktop"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"desktop_mode": True, "ok": True, "exit_code": 0})
+
+    def test_desktop_dialog_paths_cancel_and_shutdown_race(self):
+        from openfurryaf_data.desktop import _choose_path, _resolve_initial_dir
+
+        self.assertEqual(_resolve_initial_dir(None), "")
+        self.assertEqual(_resolve_initial_dir(self.source), str(self.source.resolve()))
+        self.assertEqual(_resolve_initial_dir(self.model), str(self.root.resolve()))
+        self.assertEqual(_resolve_initial_dir(self.batch / "missing"), "")
+        self.assertEqual(_resolve_initial_dir(Path(".")), str(Path.cwd().resolve()))
+        with patch.object(Path, "is_symlink", return_value=True):
+            self.assertEqual(_resolve_initial_dir(self.source), "")
+        win = MagicMock(native=None)
+        for result in (None, (), [], "", (str(self.source),), str(self.source)):
+            win.create_file_dialog.return_value = result
+            self.assertEqual(_choose_path(win, 1, ""), str(self.source) if result else None)
+        win.create_file_dialog.side_effect = RuntimeError("dialog failed")
+        self.server._dialog_handler = lambda *_: _choose_path(win, 1, "")
+        body = {"kind": "dir"}
+        self.assertEqual(self.api("pick-path", body)["error_code"], "PICKER_UNAVAILABLE")
+        entered, release = threading.Event(), threading.Event()
+
+        def pause(*_):
+            entered.set()
+            release.wait(5)
+
+        self.server._dialog_handler = pause
+        with ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(self.api, "pick-path", body)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.api("pick-path", body, 400)["error_code"], "PICKER_BUSY")
+                self.assertEqual(self.api("shutdown", {}, 400)["error_code"], "LAUNCHER_BUSY")
+            finally:
+                release.set()
+            self.assertTrue(pending.result(timeout=5)["cancelled"])
+        self.assertTrue(self.api("shutdown", {})["ok"])
+
+    def test_shutdown_cancels_and_waits_for_active_ingest(self):
+        entered, cancelled, release = threading.Event(), threading.Event(), threading.Event()
+        done = threading.Event()
+        self.server._on_shutdown = done.set
+
+        def pause(*args, **kwargs):
+            entered.set()
+            if kwargs["cancel_event"].wait(5):
+                cancelled.set()
+            release.wait(5)
+            raise OfaError("cancel", error_code="INGEST_CANCELLED")
+
+        with patch("openfurryaf_data.launcher_server.ingest_shoot", side_effect=pause), ThreadPoolExecutor(2) as pool:
+            ingest = pool.submit(self.api, "ingest-and-open", self.data, 400)
+            self.assertTrue(entered.wait(5))
+            stop = pool.submit(self.api, "shutdown", {})
+            try:
+                self.assertTrue(cancelled.wait(5))
+                self.assertFalse(stop.done())
+                self.assertFalse(done.is_set())
+                self.assertEqual(self.api("shutdown", {}, 400)["error_code"], "LAUNCHER_BUSY")
+            finally:
+                release.set()
+            self.assertEqual(ingest.result(timeout=5)["error_code"], "INGEST_CANCELLED")
+            self.assertTrue(stop.result(timeout=5)["ok"])
+            self.assertTrue(done.wait(5))
+
+    def test_desktop_mode_dialog_handoff_and_shutdown(self):
+        picked = []
+        closed_event = threading.Event()
+
+        def fake_dialog(kind, title, initial):
+            picked.append((kind, title, initial))
+            return str(self.source)
+
+        with LauncherServer(desktop_mode=True, dialog_handler=fake_dialog, on_shutdown=closed_event.set) as desk:
+            thread = threading.Thread(target=desk.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            try:
+                auth = [("X-OFAF-Token", desk.token)]
+                code, _, raw = request(desk.server_port, "/api/config", headers=auth)
+                cfg = json.loads(raw)
+                self.assertEqual(code, 200)
+                self.assertTrue(cfg["desktop_mode"])
+                self.assertTrue(cfg["native_picker_available"])
+
+                code, _, raw = request(
+                    desk.server_port,
+                    "/api/pick-path",
+                    {"kind": "dir", "title": "选择原片", "initial_dir": str(self.source)},
+                    headers=auth,
+                )
+                res = json.loads(raw)
+                self.assertEqual(code, 200)
+                self.assertFalse(res["cancelled"])
+                self.assertEqual(res["path"], str(self.source))
+                self.assertEqual(picked[0][0], "dir")
+
+                desk_batch = self.root / "desk_batch"
+                code, _, raw = request(
+                    desk.server_port,
+                    "/api/ingest-and-open",
+                    self.data | {"output_dir": str(desk_batch), "open_studio": True},
+                    headers=auth,
+                )
+                opened = json.loads(raw)
+                self.assertEqual(code, 200)
+                studio_url = urlsplit(opened["studio_url"])
+                studio_token = parse_qs(studio_url.query)["token"][0]
+                code, _, raw = request(studio_url.port, "/api/state", headers=[("X-OFAF-Token", studio_token)])
+                st = json.loads(raw)
+                self.assertEqual(code, 200)
+                self.assertTrue(st["desktop_mode"])
+                self.assertEqual(st["launcher_url"], desk.url)
+
+                desk._can_shutdown = lambda: False
+                code, _, raw = request(desk.server_port, "/api/shutdown", {}, headers=auth)
+                self.assertEqual((code, json.loads(raw)["error_code"]), (400, "STUDIO_BUSY"))
+                self.assertFalse(closed_event.is_set())
+                self.assertEqual(desk.config()["studio_url"], opened["studio_url"])
+                desk._can_shutdown = lambda: True
+                code, _, raw = request(desk.server_port, "/api/shutdown", {}, headers=auth)
+                self.assertEqual(code, 200)
+                self.assertTrue(json.loads(raw)["ok"])
+                self.assertTrue(closed_event.wait(5))
+            finally:
+                desk.shutdown()
+                thread.join(timeout=5)

@@ -66,7 +66,7 @@ jobs:
               raise SystemExit(f"Bare assert found: {assert_hits}")
 
           # 2. Enforce LF on all repository text files
-          text_files = [p for p in files if p.suffix.lower() != ".png"]
+          text_files = [p for p in files if p.suffix.lower() not in (".png", ".ico")]
           crlf = [p.as_posix() for p in text_files if b"\r\n" in p.read_bytes()]
           if crlf:
               raise SystemExit(f"CRLF line endings found: {crlf}")
@@ -75,11 +75,8 @@ jobs:
           for html_name in ("studio_ui.html", "launcher_ui.html"):
               html_path = root / "src" / "openfurryaf_data" / "assets" / html_name
               html = html_path.read_text(encoding="utf-8")
-              ext_urls = re.findall(r"(?i)(?:src|href)\s*=\s*[\x22\x27]https?://", html)
-              if ext_urls:
-                  raise SystemExit(f"External asset URLs forbidden in {html_name}: {ext_urls}")
-              if "innerHTML" in html:
-                  raise SystemExit(f"innerHTML is forbidden in {html_name}")
+              if re.search(r"(?i)https?://|innerHTML|outerHTML|\beval\s*\(", html):
+                  raise SystemExit(f"Offline UI check failed in {html_name}")
 
               scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
               if not scripts:

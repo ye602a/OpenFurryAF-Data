@@ -41,9 +41,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv-*/
 venv/
 dist/
 build/
+*.spec
 *.egg-info/
 
 # Local environment & OS files

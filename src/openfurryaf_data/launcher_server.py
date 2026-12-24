@@ -40,12 +40,16 @@ def _picker_available():
     return filedialog is not None
 
 
-def _pick_path(data):
+def _validate_pick_request(data):
     _fields(data, {"kind", "title", "initial_dir"})
     kind, title = data.get("kind"), data.get("title", "选择本机路径")
     if kind not in ("dir", "file") or not isinstance(title, str) or len(title) > 160 or "\0" in title:
         raise SchemaValidationError("请选择文件夹或文件并填写有效标题。")
     initial = _path(data.get("initial_dir"), optional=True)
+    return kind, title, initial
+
+
+def _pick_path(kind, title, initial):
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -171,16 +175,28 @@ def _bool_opt(data, key, default=False):
     return val
 
 
+def _validate_address(host, port):
+    if host != "127.0.0.1":
+        raise PathSafetyError("启动器仅允许绑定 127.0.0.1。")
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise OfaError("端口必须在 0 至 65535 之间。", error_code="INVALID_ARGUMENT")
+
+
 class LauncherServer(_LocalServer):
-    def __init__(self, *, host="127.0.0.1", port=0, thumb_cache_dir: Path | None = None):
-        if host != "127.0.0.1":
-            raise PathSafetyError("启动器仅允许绑定 127.0.0.1。")
-        if type(port) is not int or not 0 <= port <= 65535:
-            raise OfaError("端口必须在 0 至 65535 之间。", error_code="INVALID_ARGUMENT")
+    daemon_threads = False  # Join in-flight requests before the desktop runtime exits.
+
+    def __init__(self, *, host="127.0.0.1", port=0, thumb_cache_dir: Path | None = None,
+                 desktop_mode: bool = False, dialog_handler=None, on_shutdown=None, can_shutdown=None):
+        _validate_address(host, port)
         if not _UI.is_file():
             raise OfaError("缺少启动器页面，请重新安装工具。", error_code="UI_MISSING")
         self.token = secrets.token_urlsafe(32)
-        self._lock = threading.Lock()
+        self.desktop_mode = bool(desktop_mode)
+        self._dialog_handler = dialog_handler
+        self._on_shutdown = on_shutdown
+        self._lock = threading.Condition()
+        self._dialog_active = False
+        self._can_shutdown = can_shutdown
         self._progress_lock = threading.Lock()
         self._closing = False
         self._ingest_active = False
@@ -198,13 +214,35 @@ class LauncherServer(_LocalServer):
 
     def config(self):
         with self._lock:
-            active = self._studio_thread is not None and self._studio_thread.is_alive()
+            active = (self._studio_thread is not None and self._studio_thread.is_alive()
+                      and not self._studio_server.closing.is_set())
             url = self._studio_server.url if active else None
         return {"ok": True, **{k: _TAXONOMY[k] for k in ("scene_tags", "style_tags", "neg_categories")},
                 "consent_tiers": sorted(ALLOWED_CONSENT_TIERS), "raw_extensions": sorted(RAW_EXTENSIONS),
                 "default_max_edge": DEFAULT_MAX_EDGE, "default_raw_min_long_edge": DEFAULT_RAW_MIN_LONG_EDGE,
                 "default_workers": DEFAULT_WORKERS, "max_workers": MAX_WORKERS,
-                "native_picker_available": _picker_available(), "studio_url": url}
+                "desktop_mode": self.desktop_mode,
+                "native_picker_available": self._dialog_handler is not None or _picker_available(),
+                "studio_url": url}
+
+    def pick_path(self, data):
+        kind, title, initial = _validate_pick_request(data)
+        with self._lock:
+            if self._closing or self._dialog_active:
+                raise OfaError("正在退出或已有选择框打开。", error_code="PICKER_BUSY")
+            self._dialog_active = True
+        try:
+            if self._dialog_handler is None:
+                return _pick_path(kind, title, initial)
+            path = self._dialog_handler(kind, title, initial)
+            if path is not None and not isinstance(path, str):
+                raise ValueError("Invalid dialog result")
+        except Exception:
+            return {"ok": False, "error_code": "PICKER_UNAVAILABLE", "message": "系统选择框不可用，请直接粘贴路径。"}
+        finally:
+            with self._lock:
+                self._dialog_active = False
+        return {"ok": True, "cancelled": not path, "path": path or None}
 
     def ingest_status(self):
         with self._progress_lock:
@@ -284,21 +322,47 @@ class LauncherServer(_LocalServer):
             self._studio_thread.join()
             self._studio_thread = self._studio_server = None
 
-    def _begin_shutdown(self):
+    def _begin_shutdown(self, *, force=False):
         with self._lock:
+            if not force and (self._closing or self._dialog_active):
+                raise OfaError("正在退出或选择路径，请稍后重试。", error_code="LAUNCHER_BUSY")
             self._closing = True
-            self._cancel_event.set()
+            check = self._can_shutdown if not force and self._studio_thread is not None else None
+        # The WebView may need the launcher while answering the close request.
+        if check is not None:
+            try:
+                ready = check()
+            except Exception:
+                ready = False
+            if not ready:
+                with self._lock:
+                    self._closing = False
+                raise OfaError("请先完成工作台中的编辑和保存。", error_code="STUDIO_BUSY")
+        with self._lock:
+            self.cancel_ingest()
+            self._lock.wait_for(lambda: not self._ingest_active)
             self._stop_studio()
 
+    def _finish_shutdown(self):
+        self.shutdown()
+        if self._on_shutdown is not None:
+            self._on_shutdown()
+
     def server_close(self):
-        self._begin_shutdown()
+        self._begin_shutdown(force=True)
         super().server_close()
 
     def _start_studio(self, manifest, images_dir, overlays):
         images = images_dir or manifest.parent / "images"
         if not images.is_dir():
             raise SchemaValidationError("找不到脱敏图片目录，请指定 images 路径。")
-        child = StudioServer(manifest, images_dir=images, **overlays)
+        child = StudioServer(
+            manifest,
+            images_dir=images,
+            desktop_mode=self.desktop_mode,
+            launcher_url=self.url if self.desktop_mode else None,
+            **overlays,
+        )
 
         def serve():
             with child:
@@ -420,6 +484,7 @@ class LauncherServer(_LocalServer):
                 self._progress["active"] = False
                 self._progress["cancelling"] = False
                 self._ingest_active = False
+                self._lock.notify_all()
 
 
 class _Handler(_LocalHandler):
@@ -447,7 +512,7 @@ class _Handler(_LocalHandler):
             return self._error(404, "NOT_FOUND", "接口不存在。")
         data = self._body()
         if path == "/api/pick-path":
-            result = _pick_path(data)
+            result = self.server.pick_path(data)
         elif path == "/api/inspect-folder":
             _fields(data, {"path"})
             result = _inspect_folder(_path(data.get("path")))
@@ -468,8 +533,12 @@ class _Handler(_LocalHandler):
         elif path == "/api/shutdown":
             _fields(data, set())
             self.server._begin_shutdown()
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
-            result = {"ok": True, "message": "工作台和启动器已安全关闭。"}
+            try:
+                self._send(200, {"ok": True, "message": "工作台和启动器已安全关闭。"})
+                self.wfile.flush()
+            finally:
+                self.server._finish_shutdown()
+            return
         else:
             return self._error(404, "NOT_FOUND", "接口不存在。")
         self._send(200, result)

@@ -4,13 +4,14 @@
 
 所有子命令都接受 `--json`，可放在子命令前或后。标准输出为一个 UTF-8 JSON 对象。失败时检查退出码和 `error_code`、`message`、`hint`。工作台在启动时就输出链接，服务会持续运行到安全退出或按 `Ctrl+C`。
 
-## 十一个子命令
+## 十二个子命令
 
-除 `ingest`、`gui` 与 `verify-watermark` 外，所有命令都需要 `--manifest <清单路径>`。下表中的输出文件或目录用 `--out` 指定。
+除 `desktop`、`ingest`、`gui` 与 `verify-watermark` 外，所有命令都需要 `--manifest <清单路径>`。下表中的输出文件或目录用 `--out` 指定。
 
 | 子命令 | 主要参数和行为 | 输出 |
 | --- | --- | --- |
-| `gui` | 启动本机 FPW UIKIT 图形启动台（根目录亦可双击 `launch_studio.bat`），支持原生弹窗选目录、万级原片**原地预览选片**（不搬不复制原片、本机缩略图缓存、文件夹树与键盘 `P/U/X/Space` 筛片）、自动建独立子目录 `batch_<场次号>`、多线程并行脱敏与实时进度取消 | 本机启动台链接，并托管打开对应的 `studio` 会话 |
+| `desktop` | 以独立原生桌面窗口运行完整启动台与标注工作台（需安装可选依赖 `pip install ".[desktop]"`，或用 `python scripts/build_desktop_exe.py` 打包为单文件 `OpenFurryAF.exe`）；无浏览器地址栏、原生系统目录选择框、单窗口无缝切换「`← 返回批次`」与安全关闭保护 | 原生桌面窗口；关闭窗口时自动保存提示并安全退出全部本机服务 |
+| `gui` | 启动本机浏览器图形启动台（根目录亦可双击 `launch_studio.bat`），支持原生弹窗选目录、万级原片**原地预览选片**（不搬不复制原片、本机缩略图缓存、文件夹树与键盘 `P/U/X/Space` 筛片）、自动建独立子目录 `batch_<场次号>`、多线程并行脱敏与实时进度取消 | 本机启动台链接，并托管打开对应的 `studio` 会话 |
 | `ingest` | `--input` 原片目录、`--shoot-id` 匿名场次号、`--consent` 授权、`--scene` 场景；可选 `--include-raw` 定点提取 NEF/ARW/CR3/RAF 等最大内嵌高清图（`--raw-min-long-edge` 默认 1280px）、`--workers` 多线程并行（1–32，默认自动取 CPU 核数上限 8）与 `--file-list` 仅导出已选清单 | 独立目录，含 `images/`、`raw_manifest.jsonl`、`SHA256SUMS`（尚未生成 `.tar`，需审核后在工作台打包） |
 | `withdraw` | `--shoot-id` 可重复或用逗号分隔。受控图片副本仍需另行核销 | 剔除指定场次后的 JSONL 文件 |
 | `import` | `--source` 指定已入库图片对应的标注，`--format` 选 `yolo`、`coco` 或 `xanylabeling`。眼框归属不明时报错 | 新 JSONL 文件 |
