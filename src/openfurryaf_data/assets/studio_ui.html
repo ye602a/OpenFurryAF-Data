@@ -202,7 +202,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-s
 
 /* --- Right Inspector Sidebar (FPW UIKIT Card Stack) --- */
 #inspector{border-left:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:9px}
-.block{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:10px 11px;box-shadow:var(--shadow-subtle)}
+.block{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:10px 11px;box-shadow:var(--shadow-subtle);overflow:hidden}
 .review{position:sticky;top:0;z-index:2;background:rgba(23,23,26,.95);backdrop-filter:blur(12px);border-color:var(--border-rim);box-shadow:var(--shadow-card)}
 .review .line+div{display:grid;grid-template-columns:1.25fr 1fr;gap:6px}
 .review button{padding:8px 4px;border-radius:var(--r-md)}
@@ -221,18 +221,33 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-s
 .split button{padding:6px 5px;white-space:normal;border-radius:var(--r-sm);border:none;color:var(--muted)}
 .split button[aria-pressed=true]{background:var(--inv-bg);color:var(--inv-fg);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.22)}
 .flags{display:grid;grid-template-columns:1fr 1fr;gap:5px}
-.flags button{justify-content:space-between;background:var(--raised);border-color:var(--border);border-radius:var(--r-md)}
+.flags button{justify-content:space-between;background:var(--raised);border-color:var(--border);border-radius:var(--r-md);padding:6px 8px;min-width:0}
+.flag-head{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--dim);font-size:11px}
+.flag-desc{display:block;color:var(--dim);font-size:11.5px;line-height:1.45;background:var(--well);border:1px solid var(--border);border-radius:var(--r-sm);padding:5px 8px}
 .notice{display:block;padding:7px 9px;text-align:left;width:100%;border-radius:var(--r-md);background:var(--well);border:1px solid var(--border);border-left:3px solid;white-space:normal;overflow-wrap:anywhere;cursor:default;font-size:12px}
 button.notice{cursor:pointer}
 .notice.error{background:rgba(224,68,38,.14);border-left-color:var(--error)}
 .notice.warning{background:rgba(229,169,76,.14);border-left-color:var(--warning)}
 .notice.hint{background:rgba(206,166,255,.12);border-left-color:var(--hint)}
-.tree{padding:2px 0;gap:3px}
-.tree button{padding:4px 7px;border-radius:var(--r-sm)}
+.tree-hint{display:block;color:var(--dim);font-size:11px;line-height:1.35}
+.tree{padding:2px 0;gap:3px;border-radius:var(--r-sm);border:1px solid transparent;transition:background .12s,border-color .12s,opacity .12s}
+.tree.depth-1{margin-left:14px;padding-left:8px;border-left:1px solid var(--border-rim)}
+.tree.depth-2{margin-left:28px;padding-left:8px;border-left:1px solid var(--border-rim)}
+.tree[draggable=true]{cursor:grab}
+.tree.dragging{opacity:.42}
+.tree.drop-valid{background:var(--accent-surface);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.tree button{padding:4px 7px;border-radius:var(--r-sm);min-width:0}
 .tree button:first-child{justify-content:flex-start}
 .tree button:last-child:hover{color:var(--error)}
+.grip{color:var(--dim);font-size:11px;letter-spacing:-1px;user-select:none;flex-shrink:0;opacity:.75}
+.tree[draggable=true]:hover .grip{color:var(--ink);opacity:1}
+.layer-tag{font-size:10px;padding:1px 4px;border-radius:4px;background:var(--well);border:1px solid var(--border);color:var(--muted);flex-shrink:0}
+.layer-tag.warn{color:var(--warning);border-color:rgba(229,169,76,.45);background:rgba(229,169,76,.12)}
+.drop-detach{margin-top:6px;padding:6px 8px;border-radius:var(--r-md);border:1px dashed var(--border-rim);background:var(--well);color:var(--dim);font-size:11.5px;text-align:center;transition:border-color .12s,background .12s,color .12s}
+.drop-detach.active{border-color:var(--warning);color:#ffd27d;background:rgba(229,169,76,.10)}
+.drop-detach.over{border-color:var(--accent);color:#fff;background:var(--accent-surface)}
 .group{padding-top:4px;color:var(--dim);font-size:11.5px;font-weight:600}
-.swatch{width:9px;height:9px;border:2px solid;border-radius:2px}
+.swatch{width:9px;height:9px;border:2px solid;border-radius:2px;flex-shrink:0}
 dialog{border:1px solid var(--border-rim);border-radius:16px;color:var(--ink);background:rgba(21,21,24,.95);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);width:min(620px,94vw);padding:0;box-shadow:var(--shadow-floating)}
 dialog::backdrop{background:rgba(8,8,10,.72);backdrop-filter:blur(6px)}
 dialog .line{padding:13px 18px;border-bottom:1px solid var(--border)}
@@ -443,7 +458,15 @@ const tags = {
   studio_or_commission:"棚拍 / 约拍", convention_indoor:"漫展室内", outdoor_natural:"户外自然光",
   action_motion:"运动", low_light_stage:"暗光舞台", multi_character_group:"多角色合照", closeup_portrait:"近景特写", distant_wide:"远景广角"
 };
-const flags = {t:["truncated","残头"], o:["occluded","遮挡"], b:["blurry","微糊"], s:["small","远小"]};
+const layerRank = {body:0, head:1, eye:2};
+const flags = {t:["truncated","贴边残头"], o:["occluded","局部遮挡"], b:["blurry","运动微糊"], s:["small","远景极小"]};
+const flagHints = {
+  truncated:"贴边残头：目标贴着画面边缘被切掉了一部分（如边缘残头）",
+  occluded:"局部遮挡：被刘海、毛爪、道具或前排角色挡住了一部分",
+  blurry:"运动微糊：走动或转身引起的轻微拖影，但位置仍可辨认",
+  small:"远景极小：远景或大合照里占比很小的目标",
+};
+let draggingLayerId = null;
 const dockTools = () => [
   ["select","选择","V","M5 3l14 10-7 1-4 6z"],
   ["body","全身","Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
@@ -1149,7 +1172,12 @@ function renderInspector() {
   }
   const a = current();
   if (a) {
-    const props = block(`${names[a.category]} #${a.ann_id}`,node("small",`角色 #${a.instance_id}`));
+    const sw = node("i",null,"swatch");
+    sw.style.color = colors[a.category];
+    const rolePill = node("span",`角色 #${a.instance_id}`,"layer-tag");
+    const props = block(`${names[a.category]} #${a.ann_id}`,rolePill);
+    props.firstChild.firstChild.classList.toggle("flex",true);
+    props.firstChild.firstChild.prepend(sw);
     if (a.category==="eye") {
       props.append(line(node("small",a.parent_ann_id ? `所属${names.head} #${a.parent_ann_id}（角色 #${a.instance_id}）`:"未关联"+names.head),
         keyed("Tab",preset==="kiger" ? "切头壳" : "切父头",cycleParent,"outline")));
@@ -1157,34 +1185,146 @@ function renderInspector() {
       props.append(line(node("small",a.parent_ann_id!=null ? `所属全身主体 #${a.parent_ann_id}` : "未关联全身主体"),
         keyed("Tab","切全身",cycleParent,"outline")));
     }
+    const flagHead = node("div",null,"flag-head");
+    flagHead.append(node("span","特殊情况标记（可选）"),node("span","正常图不用点"));
+    props.append(flagHead);
+    const desc = node("small","","flag-desc");
+    const defaultFlagDesc = () => {
+      const active = Object.values(flags).filter(([f]) => a[f]).map(([,l]) => l);
+      return active.length ? `已标记：${active.join(" · ")}（再次点击可取消）`
+        : "默认全不勾；仅当该框出现贴边、遮挡、微糊或远小时再点选。";
+    };
+    desc.textContent = defaultFlagDesc();
     const grid = node("div",null,"flags");
     for (const [key,[flag,label]] of Object.entries(flags)) {
       const btn = keyed(key.toUpperCase(),label,() => toggleFlag(flag),null,!!a[flag]);
+      const helpText = domainMessage(flagHints[flag]);
+      btn.title = helpText;
+      btn.onmouseenter = () => { desc.textContent = helpText; };
+      btn.onmouseleave = () => { desc.textContent = defaultFlagDesc(); };
       grid.append(btn);
     }
-    props.append(grid);
+    props.append(grid,desc);
   }
   const tree = block(`本图标注 · ${anns().length} 框`,button("整理父子归属",organize,"outline"));
-  const sorted = [...anns()].sort((a,b) => a.instance_id-b.instance_id ||
-    Object.keys(names).indexOf(a.category)-Object.keys(names).indexOf(b.category) || a.ann_id-b.ann_id);
-  let group;
-  for (const ann of sorted) {
-    if (group!==ann.instance_id) {
-      group = ann.instance_id;
-      tree.append(node("div",`角色 #${group}`,"group"));
+  if (anns().length>=2) {
+    tree.append(node("small","像 PS 图层一样，按住拖动兽头或兽眼到目标父图层上即可修改归属。","tree-hint"));
+  }
+  const byId = new Map(anns().map(x => [x.ann_id,x]));
+  const childrenOf = (pid,cat) => anns().filter(x => x.category===cat && x.parent_ann_id===pid).sort((x,y) => x.ann_id-y.ann_id);
+  const bodies = anns().filter(x => x.category==="body").sort((x,y) => x.instance_id-y.instance_id || x.ann_id-y.ann_id);
+  const freeHeads = anns().filter(x => x.category==="head" && (!x.parent_ann_id || byId.get(x.parent_ann_id)?.category!=="body"))
+    .sort((x,y) => x.instance_id-y.instance_id || x.ann_id-y.ann_id);
+  const freeEyes = anns().filter(x => x.category==="eye" && (!x.parent_ann_id || byId.get(x.parent_ann_id)?.category!=="head"))
+    .sort((x,y) => x.ann_id-y.ann_id);
+
+  let detachZone = null;
+  const layerRows = [];
+  function clearDropStyles() {
+    for (const el of layerRows) {
+      el.classList.remove("drop-valid");
+      el.classList.remove("dragging");
     }
-    const row = node("div",null,"flex tree");
-    row.style.paddingLeft = {body:0,head:14,eye:28}[ann.category]+"px";
+    detachZone?.classList.remove("active");
+    detachZone?.classList.remove("over");
+  }
+  function addLayerRow(ann,depth) {
+    const row = node("div",null,`flex tree depth-${depth}`);
+    row.setAttribute("data-ann-id",String(ann.ann_id));
+    layerRows.push(row);
+    const canDrag = ann.category==="head" || ann.category==="eye";
+    if (canDrag) {
+      row.draggable = true;
+      row.title = ann.category==="eye"
+        ? `按住拖动到任意${names.head}图层上可切换归属`
+        : "按住拖动到任意全身主体上挂载，或拖到底部解除归属";
+      row.ondragstart = e => {
+        draggingLayerId = ann.ann_id;
+        row.classList.toggle("dragging",true);
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain",String(ann.ann_id)); } catch {}
+        }
+        if (detachZone && ann.parent_ann_id!=null) detachZone.classList.toggle("active",true);
+      };
+      row.ondragend = () => {
+        draggingLayerId = null;
+        clearDropStyles();
+      };
+    }
+    row.ondragover = e => {
+      const targetParent = resolveDropParent(draggingLayerId,ann.ann_id);
+      if (!targetParent) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      row.classList.toggle("drop-valid",true);
+    };
+    row.ondragleave = () => row.classList.remove("drop-valid");
+    row.ondrop = e => {
+      e.preventDefault();
+      const raw = draggingLayerId ?? Number(e.dataTransfer?.getData("text/plain"));
+      const targetParent = resolveDropParent(raw,ann.ann_id);
+      draggingLayerId = null;
+      clearDropStyles();
+      if (targetParent) reparentLayer(raw,targetParent.ann_id);
+    };
     const pick = button(`${names[ann.category]} #${ann.ann_id}`,() => selectBox(ann.ann_id),"grow",selected===ann.ann_id);
     const dot = node("i",null,"swatch");
     dot.style.color = colors[ann.category];
-    pick.prepend(dot);
-    if (ann.category==="eye") pick.append(node("small",ann.parent_ann_id ? "→ #"+ann.parent_ann_id : "未关联"));
+    if (canDrag) {
+      const grip = node("span","⋮⋮","grip");
+      grip.setAttribute("aria-hidden","true");
+      pick.prepend(grip,dot);
+    } else {
+      pick.prepend(dot);
+    }
+    if (ann.category==="eye" && ann.parent_ann_id==null) {
+      pick.append(node("span","未挂载","layer-tag warn"));
+    } else {
+      const activeFlags = Object.values(flags).filter(([f]) => ann[f]).map(([,l]) => l.slice(0,2));
+      if (activeFlags.length) pick.append(node("span",activeFlags.join("/"),"layer-tag"));
+    }
     const remove = button(null,() => removeBox(ann.ann_id),"dim");
     remove.title = "删除框 #"+ann.ann_id;
     remove.append(icon("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"));
     row.append(pick,remove);
     tree.append(row);
+  }
+  for (const body of bodies) {
+    tree.append(node("div",`角色 #${body.instance_id}`,"group"));
+    addLayerRow(body,0);
+    for (const head of childrenOf(body.ann_id,"head")) {
+      addLayerRow(head,1);
+      for (const eye of childrenOf(head.ann_id,"eye")) addLayerRow(eye,2);
+    }
+  }
+  for (const head of freeHeads) {
+    tree.append(node("div",`独立${names.head} · 角色 #${head.instance_id}`,"group"));
+    addLayerRow(head,0);
+    for (const eye of childrenOf(head.ann_id,"eye")) addLayerRow(eye,1);
+  }
+  if (freeEyes.length) {
+    tree.append(node("div",`未挂载${names.eye}（拖到${names.head}上挂载）`,"group"));
+    for (const eye of freeEyes) addLayerRow(eye,0);
+  }
+  if (anns().some(x => (x.category==="head" || x.category==="eye") && x.parent_ann_id!=null)) {
+    detachZone = node("div","拖到此处解除归属（设为独立图层）","drop-detach");
+    detachZone.ondragover = e => {
+      const child = anns().find(x => x.ann_id===draggingLayerId);
+      if (!child || child.parent_ann_id==null) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      detachZone.classList.toggle("over",true);
+    };
+    detachZone.ondragleave = () => detachZone.classList.remove("over");
+    detachZone.ondrop = e => {
+      e.preventDefault();
+      const raw = draggingLayerId ?? Number(e.dataTransfer?.getData("text/plain"));
+      draggingLayerId = null;
+      clearDropStyles();
+      reparentLayer(raw,null);
+    };
+    tree.append(detachZone);
   }
   for (const [field,label] of [["style_tags","风格"],["scene_tags","场景"]]) {
     const chips = node("div",null,"chips");
@@ -1325,7 +1465,23 @@ function draw() {
       ctx.fillStyle = bad || color===colors.hint ? "#fff" : "#0b141c";
       ctx.fillText(label,left+6,top+13);
     }
-    if (active && tool==="select") {
+  }
+  for (const hint of qcModel() ? [] : hints()) {
+    if (Array.isArray(hint.bbox_xyxy) && hint.bbox_xyxy.length===4)
+      outline(hint.bbox_xyxy,colors.hint,"提示 · "+String(hint.message || "请复核").slice(0,14),false,false,true);
+  }
+  const boxArea = ({bbox_xyxy:[x,y,u,b]}) => (u-x)*(b-y);
+  // 子框永远绘制在父框之上（全身 -> 兽头 -> 兽眼），避免子框被父框遮挡。
+  boxes.sort((a,b) => layerRank[a.category]-layerRank[b.category] || boxArea(b)-boxArea(a) ||
+    Number(a.ann_id===selected)-Number(b.ann_id===selected) || a.ann_id-b.ann_id);
+  for (const a of boxes) {
+    outline(a.bbox_xyxy,colors[a.category],`${shortNames[a.category]} #${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
+  }
+  // 选中框的四角缩放柄绘制在最顶层，既不遮挡子框线条又方便拖拽缩放。
+  if (tool==="select") {
+    const activeBox = boxes.find(a => a.ann_id===selected);
+    if (activeBox) {
+      const [x,y] = screen(activeBox.bbox_xyxy,v), [u,b] = screen(activeBox.bbox_xyxy.slice(2),v);
       for (const cx of [x,u]) for (const cy of [y,b]) {
         ctx.fillStyle = "#111318";
         ctx.fillRect(cx-5,cy-5,10,10);
@@ -1333,14 +1489,6 @@ function draw() {
         ctx.fillRect(cx-3,cy-3,6,6);
       }
     }
-  }
-  for (const hint of qcModel() ? [] : hints()) {
-    if (Array.isArray(hint.bbox_xyxy) && hint.bbox_xyxy.length===4)
-      outline(hint.bbox_xyxy,colors.hint,"提示 · "+String(hint.message || "请复核").slice(0,14),false,false,true);
-  }
-  boxes.sort((a,b) => Number(a.ann_id===selected)-Number(b.ann_id===selected));
-  for (const a of boxes) {
-    outline(a.bbox_xyxy,colors[a.category],`${shortNames[a.category]} #${a.ann_id}`,a.ann_id===selected,errors.has(a.ann_id));
   }
   regions().forEach((box,i) => outline(box,colors.mask,"待打码 "+(i+1),false,false,true));
   if (drag?.kind==="draw" && drag.box) outline(drag.box,colors[tool],null,false,false,true);
@@ -1563,10 +1711,83 @@ function handle(point,v) {
       return {anchor:[b[2-i],b[4-j]],cursor:i+1===j ? "nwse-resize" : "nesw-resize"};
   }
 }
-function hit(point) {
+function resolveDropParent(childId,targetId) {
+  if (childId==null || targetId==null || childId===targetId) return null;
+  const child = anns().find(x => x.ann_id===childId);
+  const target = anns().find(x => x.ann_id===targetId);
+  if (!child || !target) return null;
+  let parent = null;
+  if (child.category==="eye") {
+    if (target.category==="head") parent = target;
+    else if (target.category==="eye" && target.parent_ann_id!=null)
+      parent = anns().find(x => x.category==="head" && x.ann_id===target.parent_ann_id) || null;
+    else if (target.category==="body") {
+      const heads = anns().filter(x => x.category==="head" && x.parent_ann_id===target.ann_id);
+      if (heads.length===1) parent = heads[0];
+    }
+  } else if (child.category==="head") {
+    if (target.category==="body") parent = target;
+    else if (target.category==="head" && target.parent_ann_id!=null)
+      parent = anns().find(x => x.category==="body" && x.ann_id===target.parent_ann_id) || null;
+    else if (target.category==="eye" && target.parent_ann_id!=null) {
+      const h = anns().find(x => x.category==="head" && x.ann_id===target.parent_ann_id);
+      if (h?.parent_ann_id!=null) parent = anns().find(x => x.category==="body" && x.ann_id===h.parent_ann_id) || null;
+    }
+  }
+  if (!parent || parent.ann_id===child.parent_ann_id) return null;
+  return parent;
+}
+function reparentLayer(childId,parentId) {
+  const child = anns().find(x => x.ann_id===childId);
+  if (!child || (child.category!=="head" && child.category!=="eye")) return false;
+  if (parentId==null) {
+    if (child.parent_ann_id==null) return false;
+    remember();
+    attach(child,null);
+    selected = child.ann_id;
+    changed();
+    toast(`${names[child.category]} #${child.ann_id} 已解除归属，设为独立图层`);
+    return true;
+  }
+  const parent = anns().find(x => x.ann_id===parentId);
+  if (!parent) return false;
+  if (child.category==="eye" && parent.category!=="head") return false;
+  if (child.category==="head" && parent.category!=="body") return false;
+  if (child.parent_ann_id===parent.ann_id) return false;
+  remember();
+  attach(child,parent);
+  selected = child.ann_id;
+  changed();
+  if (child.category==="eye") {
+    const count = anns().filter(e => e.category==="eye" && e.parent_ann_id===parent.ann_id).length;
+    if (count>state.annotation_integrity.max_eyes_per_head)
+      toast(domainMessage(`已挂入${names.head} #${parent.ann_id}（注意：当前已超 ${state.annotation_integrity.max_eyes_per_head} 只眼）`),"warning");
+    else if (!contains(parent.bbox_xyxy,center(child.bbox_xyxy),state.annotation_integrity.eye_in_head_expansion_ratio))
+      toast(domainMessage(`已挂入${names.head} #${parent.ann_id}（注意：眼心超出该${names.head}范围）`),"warning");
+    else
+      toast(`已将${names.eye} #${child.ann_id} 挂载到${names.head} #${parent.ann_id}`);
+  } else {
+    const eyes = anns().filter(e => e.category==="eye" && e.parent_ann_id===child.ann_id).length;
+    const suffix = eyes ? `（含 ${eyes} 个子${names.eye}）` : "";
+    toast(`已将${names.head} #${child.ann_id}${suffix} 挂载到全身主体 #${parent.ann_id}`);
+  }
+  return true;
+}
+function hit(point,px=null,v=null) {
   if (!showHuman) return;
   const area = ({bbox_xyxy:[x,y,u,b]}) => (u-x)*(b-y);
-  return anns().filter(a => contains(a.bbox_xyxy,point)).sort((a,b) => area(a)-area(b))[0];
+  const matches = a => {
+    if (contains(a.bbox_xyxy,point)) return true;
+    if (!px || !v) return false;
+    const [x,y] = screen(a.bbox_xyxy,v), [u,b] = screen(a.bbox_xyxy.slice(2),v);
+    // 对小尺寸子框（尤其是远景兽眼）放宽最多 6px 屏幕点击容差，避免点偏落入父框。
+    const padX = (u-x)<28 ? Math.min(6,(28-(u-x))/2) : 0;
+    const padY = (b-y)<28 ? Math.min(6,(28-(b-y))/2) : 0;
+    return (padX>0 || padY>0) && px[0]>=x-padX && px[0]<=u+padX && px[1]>=y-padY && px[1]<=b+padY;
+  };
+  // 严格子框优先（兽眼 > 兽头 > 全身），同层级再按面积从小到大、编号从新到旧。
+  return anns().filter(matches).sort((a,b) =>
+    layerRank[b.category]-layerRank[a.category] || area(a)-area(b) || b.ann_id-a.ann_id)[0];
 }
 function cursor(value) {
   canvas.style.cursor = value || (space || tool==="select" ? "grab" : "crosshair");
@@ -1593,7 +1814,7 @@ canvas.onpointerdown = e => {
     cursor("grabbing");
   } else if (tool==="select") {
     const corner = handle(px,v);
-    const a = corner ? current() : hit(start);
+    const a = corner ? current() : hit(start,px,v);
     if (a) {
       selected = a.ann_id;
       renderInspector();
@@ -1615,7 +1836,7 @@ canvas.onpointermove = e => {
   if (!picture) return;
   const px = localPoint(e), v = view(), point = normalized(px,v);
   if (!drag) {
-    if (tool==="select" && !space) cursor(handle(px,v)?.cursor || (hit(point) ? "move" : "grab"));
+    if (tool==="select" && !space) cursor(handle(px,v)?.cursor || (hit(point,px,v) ? "move" : "grab"));
     return;
   }
   if (e.pointerId!==drag.pointer) return;
@@ -1920,7 +2141,7 @@ function renderPreset(kiger) {
   names = kiger ? {body:"全身主体（含头壳）",head:"头壳",eye:"眼片"} : {body:"全身主体（含头）",head:"兽头",eye:"兽眼"};
   shortNames = kiger ? {body:"全身",head:"头壳",eye:"眼片"} : {body:"全身",head:"头",eye:"眼"};
   tags.kig = kiger ? "Kiger" : "面具系";
-  flags.t[1] = kiger ? "截断" : "残头";
+  flags.t[1] = kiger ? "贴边截断" : "贴边残头";
   $("domainTip").setAttribute("data-preset",preset);
   $("domainTip").title = $("domainTip").textContent = kiger ? kigerTip : furryTip;
   $("toast").hidden = true;

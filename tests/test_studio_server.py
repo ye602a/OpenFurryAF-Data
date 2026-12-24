@@ -1551,6 +1551,87 @@ function checkFamily(boxes){
   check.equal(selected, null);
 """)
 
+    def test_ui_child_hit_priority_flag_hints_and_ps_layer_drag(self):
+        self.run_ui(r"""
+  // 1. Child-first hit priority: eye > head > body even when parent is nearly identical size or selected.
+  const b1=newBox("body",[.10,.10,.45,.90],1,1);
+  const h1=newBox("head",[.12,.12,.43,.88],2,1);
+  const e1=newBox("eye",[.22,.30,.24,.32],3,1);
+  const b2=newBox("body",[.55,.10,.92,.90],4,2);
+  const h2=newBox("head",[.60,.15,.88,.50],5,2);
+  rec.annotations=[b1,h1,e1,b2,h2];
+  attach(h1,b1); attach(e1,h1); attach(h2,b2);
+  renderInspector();
+  selectBox(1);
+  const v=view();
+  const eyeCenter=screen([.23,.31],v);
+  check.equal(hit([.23,.31],eyeCenter,v)?.ann_id,3);
+  // Clicking 3px outside a tiny eye still hits the eye via screen-space hit pad instead of falling into parent.
+  const nearEye=[eyeCenter[0]+10,eyeCenter[1]];
+  if (Math.abs(screen([.24,.31],v)[0]-eyeCenter[0])<14) {
+    check.equal(hit(normalized([screen([.24,.31],v)[0]+3,eyeCenter[1]],v),[screen([.24,.31],v)[0]+3,eyeCenter[1]],v)?.ann_id,3);
+  }
+  const headSpot=screen([.38,.70],v);
+  check.equal(hit([.38,.70],headSpot,v)?.ann_id,2);
+
+  // 2. Selected box inspector clearly explains optional flags.
+  selectBox(3);
+  check.ok(inspectorItem("特殊情况标记（可选）"));
+  check.ok(inspectorItem("贴边残头"));
+  check.ok(inspectorItem("局部遮挡"));
+  check.ok(inspectorItem("运动微糊"));
+  check.ok(inspectorItem("远景极小"));
+
+  // 3. PS-style nested layer drag-and-drop: eye #3 -> head #5, detach head #5 -> independent, Ctrl+Z undo.
+  function findNode(root,pred){
+    if(pred(root)) return root;
+    for(const c of root.children||[]){
+      if(c && typeof c==="object"){
+        const found=findNode(c,pred);
+        if(found) return found;
+      }
+    }
+    return null;
+  }
+  const treeHas=(el,text)=>!!findNode(el,n=>typeof n.textContent==="string" && n.textContent.includes(text));
+  const eyeRow=findNode($("inspector"),n=>n.draggable===true && treeHas(n,"兽眼 #3"));
+  const head5Row=findNode($("inspector"),n=>n.draggable===true && treeHas(n,"兽头 #5"));
+  check.ok(eyeRow && head5Row);
+  const dt={setData(){},getData(){return "3";}};
+  eyeRow.ondragstart({dataTransfer:dt});
+  let prevented=false;
+  head5Row.ondragover({dataTransfer:dt,preventDefault(){prevented=true;}});
+  check.equal(prevented,true);
+  head5Row.ondrop({dataTransfer:dt,preventDefault(){}});
+  check.equal(e1.parent_ann_id,5);
+  check.equal(e1.instance_id,2);
+
+  // Drag head #5 (carrying eye #3) onto detach zone -> independent layer with matching instance_id.
+  const head5Again=findNode($("inspector"),n=>n.draggable===true && treeHas(n,"兽头 #5"));
+  const detach=findNode($("inspector"),n=>n.className==="drop-detach");
+  check.ok(head5Again && detach);
+  head5Again.ondragstart({dataTransfer:{setData(){},getData(){return "5";}}});
+  detach.ondrop({dataTransfer:{getData(){return "5";}},preventDefault(){}});
+  check.equal(h2.parent_ann_id,null);
+  check.equal(e1.parent_ann_id,5);
+  check.equal(e1.instance_id,h2.instance_id);
+
+  // Drag detached head #5 back onto body #4.
+  const body4Row=findNode($("inspector"),n=>typeof n.className==="string" && n.className.includes("tree") && treeHas(n,`${names.body} #4`));
+  const freeHead5=findNode($("inspector"),n=>n.draggable===true && treeHas(n,"兽头 #5"));
+  check.ok(body4Row && freeHead5);
+  freeHead5.ondragstart({dataTransfer:{setData(){},getData(){return "5";}}});
+  body4Row.ondrop({dataTransfer:{getData(){return "5";}},preventDefault(){}});
+  check.equal(h2.parent_ann_id,4);
+  check.equal(h2.instance_id,2);
+  check.equal(e1.instance_id,2);
+
+  // Ctrl+Z cleanly undoes the re-mount back to independent head #5.
+  key("z",canvas,true);
+  check.equal(anns().find(x=>x.ann_id===5).parent_ann_id,null);
+  await flush();
+""")
+
 
 if __name__ == "__main__":
     unittest.main()
