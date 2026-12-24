@@ -317,6 +317,18 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
         actions = r"""
 (async()=>{
   for(let i=0;i<500 && !$("negatives").children.length;i++) await new Promise(r=>setTimeout(r,10));
+  // First visit auto-opens the 3-step Launcher onboarding guide.
+  check.equal($("guideDialog").open,true);
+  check.equal($("guideCounter").textContent,"1 / 3");
+  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"2 / 3");
+  $("guideNext").onclick(); check.equal($("guideCounter").textContent,"3 / 3");
+  check.equal($("guideNext").textContent,"开始使用");
+  $("guideMute").checked=true;
+  $("guideNext").onclick();
+  check.equal($("guideDialog").open,false);
+  check.equal(storage.get("ofaf_launcher_guide_v1"),"done");
+  $("guideBtn").onclick(); check.equal($("guideDialog").open,true);
+  $("guideSkip").onclick(); check.equal($("guideDialog").open,false);
   check.equal(location.search,"");
   check.equal(preset,"furry"); check.equal($("positive").textContent,"正样本");
   const chip=(id,value)=>$(id).children.find(b=>b.dataset.value===value);

@@ -246,7 +246,7 @@ class StudioTests(unittest.TestCase):
             self.api("/?token=" + self.server.token, status=404)
 
     @unittest.skipUnless(shutil.which("node"), "Node is optional")
-    def run_ui(self, actions, url=None, *, stored_preset=""):
+    def run_ui(self, actions, url=None, *, stored_preset="", guide_seen=True):
         """Run the actual inline script with minimal DOM stand-ins and real HTTP requests."""
         node = shutil.which("node")
         if subprocess.check_output([node, "-p", "typeof fetch"], timeout=10).strip() != b"function":
@@ -256,6 +256,7 @@ class StudioTests(unittest.TestCase):
 const check = require("node:assert/strict"), location = new URL(process.env.STUDIO_URL);
 const listeners = {}, elements = new Map(), nativeFetch = global.fetch;
 const storage = new Map([["ofaf_domain_preset",process.env.STORED_PRESET]]);
+if (process.env.GUIDE_SEEN === "1") storage.set("ofaf_studio_guide_v1","done");
 const localStorage = {
   getItem(k){if(process.env.STORED_PRESET==="blocked") throw Error("restricted"); return storage.get(k);},
   setItem(k,v){if(process.env.STORED_PRESET==="blocked") throw Error("restricted"); storage.set(k,v);}
@@ -350,7 +351,9 @@ function checkFamily(boxes){
 """
         result = subprocess.run([node, "-"], input=(dom + script + helpers + actions + finish).encode(),
                                 capture_output=True, timeout=25,
-                                env=dict(os.environ, STUDIO_URL=url or self.server.url, STORED_PRESET=stored_preset))
+                                env=dict(os.environ, STUDIO_URL=url or self.server.url,
+                                         STORED_PRESET=stored_preset,
+                                         GUIDE_SEEN="1" if guide_seen else "0"))
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
     def test_preset_url_auth_and_storage_priority(self):
@@ -1679,6 +1682,38 @@ function checkFamily(boxes){
   check.equal(anns().find(x=>x.ann_id===5).parent_ann_id,null);
   await flush();
 """)
+
+    def test_ui_first_visit_onboarding_guide_and_reopen(self):
+        self.run_ui(r"""
+  // First visit auto-opens the 4-step guide and isolates canvas shortcuts while open.
+  check.equal($("guideDialog").open,true);
+  check.equal($("guideCounter").textContent,"1 / 4");
+  check.equal($("guidePrev").disabled,true);
+  check.equal($("guideNext").textContent,"下一步");
+  key("ArrowRight");
+  check.equal($("guideCounter").textContent,"2 / 4");
+  $("guideNext").onclick();
+  check.equal($("guideCounter").textContent,"3 / 4");
+  $("guideNext").onclick();
+  check.equal($("guideCounter").textContent,"4 / 4");
+  check.equal($("guideNext").textContent,"开始标注");
+  const step4Texts=[];
+  (function walk(el){
+    if(!el||typeof el!=="object") return;
+    if(typeof el.textContent==="string" && el.textContent) step4Texts.push(el.textContent);
+    for(const c of el.children||[]) walk(c);
+  })($("guideBody"));
+  check.ok(step4Texts.some(t=>t.includes("打包提交") && t.includes(".tar")));
+  $("guideMute").checked=true;
+  $("guideNext").onclick();
+  check.equal($("guideDialog").open,false);
+  check.equal(storage.get("ofaf_studio_guide_v1"),"done");
+  $("guideBtn").onclick();
+  check.equal($("guideDialog").open,true);
+  check.equal($("guideCounter").textContent,"1 / 4");
+  key("Escape");
+  check.equal($("guideDialog").open,false);
+""", guide_seen=False)
 
 
 if __name__ == "__main__":
