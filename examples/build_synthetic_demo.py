@@ -295,6 +295,9 @@ def build_demo(out_dir: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     parser = argparse.ArgumentParser(description="生成零真图、6 张纯合成 OpenFurryAF-Data 快速体验包。")
     parser.add_argument("--out", type=Path, required=True, help="输出目录（请放在仓库外，如 ../ofaf_synthetic_demo）。")
     args = parser.parse_args(argv)
