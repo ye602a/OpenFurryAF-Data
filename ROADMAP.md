@@ -1,6 +1,6 @@
 # OpenFurryAF-Data 项目进度与路线图
 
-> **更新日期**：2026-12-24 · **当前基线**：已发布 **`v0.2.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.2.0`），并已在 `main` 补齐 **Windows 独立原生桌面版 `OpenFurryAF.exe` / `ofaf desktop`**（无黑框/无浏览器地址栏/原生目录选择器/单窗口切换）、万级原片原地选片、多线程定点 RAW 脱敏、游戏式聚光新手引导与工作台右侧栏重构，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
+> **更新日期**：2026-12-24 · **当前基线**：已发布 **`v0.3.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.3.0`），提供 **Windows 独立原生桌面版 `OpenFurryAF.exe` / `ofaf desktop`**（无黑框/无浏览器地址栏/原生目录选择器/单窗口切换）、万级原片原地选片、多线程定点 RAW 脱敏、游戏式聚光新手引导与工作台右侧栏重构，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
 
 ---
 
