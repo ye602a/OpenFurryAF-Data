@@ -608,7 +608,7 @@ function checkFamily(boxes){
   addBox("head",[.012,.1,.989,.984]);
   check.equal(current().truncated,false);
   check.deepEqual(current().bbox_xyxy,[.012,.1,.989,.984]);
-  check.ok(liveLint().warnings.some(w=>/贴边/.test(w.message)));
+  check.ok(liveLint().warnings.some(w=>w.code==="BORDER_HEAD" && /画面边缘/.test(w.message)));
   addBox("head",[.007,.007,.994,.994]);
   check.deepEqual(current().bbox_xyxy,[0,0,1,1]);
   check.equal(current().truncated,true);
@@ -1577,10 +1577,35 @@ function checkFamily(boxes){
   // 2. Selected box inspector clearly explains optional flags.
   selectBox(3);
   check.ok(inspectorItem("特殊情况标记（可选）"));
-  check.ok(inspectorItem("贴边残头"));
+  check.ok(inspectorItem("画面截断"));
   check.ok(inspectorItem("局部遮挡"));
   check.ok(inspectorItem("运动微糊"));
   check.ok(inspectorItem("远景极小"));
+
+  // 2b. Packaging dialog displays plain-Chinese warning disclaimer and formatted head/body items.
+  report({
+    ok: true,
+    package_name: "submission_demo.tar",
+    package_path: "D:/tmp/submission_demo.tar",
+    package_sha256: "a".repeat(64),
+    record_count: 2,
+    warnings: [
+      {image_id: rec.image_id, ann_id: 2, code: "BORDER_HEAD",
+       message: "「头 #2」贴到画面边缘了：如果耳朵或脸有一部分被裁出画外，请勾选「画面截断（truncated）」；若整颗头都在画内，忽略即可。"},
+      {image_id: rec.image_id, ann_id: 1, code: "BODY_HEAD_UNLINKED",
+       message: "「身体 #1」里的「头 #3」尚未关联为同一只角色，建议点选或拖拽图层绑定（多毛同框时避免配错对）。"},
+    ],
+  });
+  const modalTexts = [];
+  (function walk(el){
+    if (!el || typeof el !== "object") return;
+    if (typeof el.textContent === "string" && el.textContent) modalTexts.push(el.textContent);
+    for (const c of el.children || []) walk(c);
+  })($("content"));
+  check.ok(modalTexts.includes("以下为质检建议（非报错，文件已正常打包），点击对应条目可快速跳转复查："));
+  check.ok(modalTexts.some(t => t.startsWith(`「${rec.image_id} · 头 #2」贴到画面边缘了`)));
+  check.ok(modalTexts.some(t => t.startsWith(`「${rec.image_id} · 身体 #1」里的「头 #3」尚未关联`)));
+  modal.close();
 
   // 3. PS-style nested layer drag-and-drop: eye #3 -> head #5, detach head #5 -> independent, Ctrl+Z undo.
   function findNode(root,pred){

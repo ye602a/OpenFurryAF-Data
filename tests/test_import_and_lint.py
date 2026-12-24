@@ -370,6 +370,39 @@ class LintTests(Fixtures):
             self.assertEqual([(w["code"], w["ann_id"]) for w in result["warnings"]],
                              [("BODY_EXCLUDES_HEAD", 2)] if expected else [])
 
+    def test_body_head_split_unlinked_and_lateral_protrusion(self):
+        # Case A (0004/0007 geometry): two bodies geometrically enclose two unlinked heads -> Rule A only.
+        anns_unlinked = [
+            annotation(1, "body", [0.256, 0.337, 0.488, 0.652], instance=3),
+            annotation(2, "body", [0.396, 0.417, 0.672, 0.752], instance=4),
+            annotation(3, "head", [0.322, 0.337, 0.478, 0.437], instance=1),
+            annotation(4, "head", [0.425, 0.417, 0.588, 0.522], instance=2),
+        ]
+        res_unlinked = self.lint(self.wide | {"annotations": anns_unlinked})
+        self.assertTrue(res_unlinked["ok"])
+        self.assertEqual(sorted((w["code"], w["ann_id"]) for w in res_unlinked["warnings"]),
+                         [("BODY_HEAD_UNLINKED", 1), ("BODY_HEAD_UNLINKED", 2)])
+        self.assertTrue(all("尚未关联为同一只角色" in w["message"] for w in res_unlinked["warnings"]))
+
+        # Case B (0006 geometry): bound head protrudes 5.4% left of body -> Rule B catches it.
+        anns_protrude = [
+            annotation(1, "body", [0.432, 0.356, 0.612, 0.718], instance=1),
+            annotation(2, "head", [0.378, 0.356, 0.598, 0.470], instance=1, parent=1),
+        ]
+        res_protrude = self.lint(self.wide | {"annotations": anns_protrude})
+        self.assertTrue(res_protrude["ok"])
+        self.assertEqual([(w["code"], w["ann_id"]) for w in res_protrude["warnings"]],
+                         [("BODY_EXCLUDES_HEAD", 1)])
+        self.assertIn("没有完全包住", res_protrude["warnings"][0]["message"])
+
+        # Tolerance check: <= 0.5% protrusion stays clean.
+        anns_tol = [
+            annotation(1, "body", [0.400, 0.300, 0.700, 0.800], instance=1),
+            annotation(2, "head", [0.396, 0.300, 0.704, 0.500], instance=1, parent=1),
+        ]
+        res_tol = self.lint(self.wide | {"annotations": anns_tol})
+        self.assertEqual(res_tol["warnings"], [])
+
     def test_multirow_linked_and_unlinked_heads(self):
         anns = []
         for i in range(30):

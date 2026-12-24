@@ -459,12 +459,12 @@ const tags = {
   action_motion:"运动", low_light_stage:"暗光舞台", multi_character_group:"多角色合照", closeup_portrait:"近景特写", distant_wide:"远景广角"
 };
 const layerRank = {body:0, head:1, eye:2};
-const flags = {t:["truncated","贴边残头"], o:["occluded","局部遮挡"], b:["blurry","运动微糊"], s:["small","远景极小"]};
+const flags = {t:["truncated","画面截断"], o:["occluded","局部遮挡"], b:["blurry","运动微糊"], s:["small","远景极小"]};
 const flagHints = {
-  truncated:"贴边残头：目标贴着画面边缘被切掉了一部分（如边缘残头）",
-  occluded:"局部遮挡：被刘海、毛爪、道具或前排角色挡住了一部分",
-  blurry:"运动微糊：走动或转身引起的轻微拖影，但位置仍可辨认",
-  small:"远景极小：远景或大合照里占比很小的目标",
+  truncated:"画面截断（truncated）：如果耳朵或脸有一部分被裁出画外，请勾选；若整颗头都在画内，忽略即可",
+  occluded:"局部遮挡（occluded）：被刘海、毛爪、道具或前排角色挡住了一部分",
+  blurry:"运动微糊（blurry）：走动或转身引起的轻微拖影，但位置仍可辨认",
+  small:"远景极小（small）：远景或大合照里占比很小的目标",
 };
 let draggingLayerId = null;
 const dockTools = () => [
@@ -660,7 +660,9 @@ function domainMessage(message) {
   if (preset!=="kiger") return message;
   return message.replaceAll("兽头","头壳").replaceAll("兽眼","眼片").replaceAll("父头","所属头壳")
     .replaceAll("头框","头壳框").replaceAll("眼心","眼片中心").replaceAll("残头","截断")
-    .replace(/下有 (\d+) 只眼/,"下的眼片数为 $1").replaceAll(" 只。"," 片。");
+    .replaceAll("头 #","头壳 #").replaceAll("头或耳朵","头壳或头发").replaceAll("多毛同框","多人同框")
+    .replace(/下挂了 (\d+) 只眼/,"下的眼片数为 $1").replace(/下有 (\d+) 只眼/,"下的眼片数为 $1")
+    .replaceAll(" 只。"," 片。").replaceAll(" 只）"," 片）");
 }
 function toast(message,cls="") {
   $("toast").className = cls;
@@ -937,29 +939,30 @@ function liveLint(boxes=anns()) {
   for (const a of boxes) {
     const seen = instances[a.category];
     if (seen?.has(a.instance_id)) {
-      if (a.category==="body") error(a,"同一角色编号不能绑定多个身体框。","DUPLICATE_BODY_INSTANCE");
-      else error(a,"同一角色编号不能绑定多个头框。","DUPLICATE_HEAD_INSTANCE");
+      if (a.category==="body") error(a,"同一角色编号下不能绑定多个身体框，请拆分角色。","DUPLICATE_BODY_INSTANCE");
+      else error(a,"同一角色编号下不能绑定多个头框，请拖拽图层或拆分角色。","DUPLICATE_HEAD_INSTANCE");
     }
     seen?.add(a.instance_id);
     const [x,y,u,v] = a.bbox_xyxy;
     if (Math.min(u-x,v-y)+1e-15 < policy.min_box_side_norm || (u-x)*(v-y)+1e-15 < policy.min_box_area_norm)
-      error(a,"标注框过小，请放大检查。");
-    if (a.category==="body" && neckCrop(a,boxes)) {
-      warnings.push({code:"BODY_EXCLUDES_HEAD",ann_id:a.ann_id,message:"全身主体 Body 建议从头顶完整包住兽头。"});
-    }
+      error(a,"标注框太小（可能误点拖出碎框），请放大检查或按 Delete 删除。");
     if (a.category === "head") {
       const eyes = boxes.filter(e => e.category==="eye" && e.parent_ann_id===a.ann_id);
-      if (eyes.length > policy.max_eyes_per_head) error(a,`同一兽头下有 ${eyes.length} 只眼，最多标 ${policy.max_eyes_per_head} 只。`);
-      if (Math.min(x,y,1-u,1-v)<.02 && !a.truncated) warnings.push({ann_id:a.ann_id,message:"贴边兽头，请检查残头标记。"});
+      if (eyes.length > policy.max_eyes_per_head)
+        error(a,`「头 #${a.ann_id}」下挂了 ${eyes.length} 只眼（最多允许 ${policy.max_eyes_per_head} 只），请检查是否挂错到了这个头上。`);
+      if (Math.min(x,y,1-u,1-v)<.02 && !a.truncated)
+        warnings.push({code:"BORDER_HEAD",ann_id:a.ann_id,
+          message:`「头 #${a.ann_id}」贴到画面边缘了：如果耳朵或脸有一部分被裁出画外，请勾选「画面截断（truncated）」；若整颗头都在画内，忽略即可。`});
     }
     if (a.category === "eye") {
       const head = boxes.find(h => h.category==="head" && h.ann_id===a.parent_ann_id);
-      if (!head) error(a,"兽眼缺少父头，请选中兽眼按 Tab 指定。");
+      if (!head) error(a,"兽眼缺少父头，请选中兽眼按 Tab 或拖拽图层绑定。");
       else if (!contains(head.bbox_xyxy,center(a.bbox_xyxy),policy.eye_in_head_expansion_ratio))
-        error(a,`眼心超出父头 ${policy.eye_in_head_expansion_ratio} 倍范围。`);
-      else if (head.instance_id!==a.instance_id) error(a,"兽眼与父头的角色编号不一致。");
+        error(a,`兽眼中心超出了所属兽头 ${policy.eye_in_head_expansion_ratio} 倍范围，请检查是否挂错了兽头。`);
+      else if (head.instance_id!==a.instance_id) error(a,"兽眼与父头的角色编号不一致，请点击「整理父子归属」或重新拖拽挂载。");
     }
   }
+  warnings.push(...bodyHeadWarnings(boxes));
   return {errors,warnings};
 }
 function renderMetrics() {
@@ -1093,7 +1096,14 @@ function issue(row,cls,global=false) {
   const message = cls==="hint" ? raw : domainMessage(raw);
   const id = row.ann_id;
   const i = global ? state.records.findIndex(r => r.image_id===row.image_id) : index;
-  const label = (global && row.image_id ? `${row.image_id} · ` : "") + (id!=null ? `#${id} ` : "") + message;
+  let label;
+  if (global && row.image_id && message.startsWith("「")) {
+    label = `「${row.image_id} · ${message.slice(1)}`;
+  } else {
+    const prefix = (global && row.image_id ? `${row.image_id} · ` : "")
+      + (id!=null && !message.includes("#"+id) ? `#${id} ` : "");
+    label = prefix + message;
+  }
   const style = "notice "+cls;
   if (i<0 || (!global && id==null)) return node("p",label,style);
   return button(label,() => {
@@ -1580,20 +1590,91 @@ function organize() {
   changed();
   toast(preset==="kiger" ? `已整理头壳 ${head} 个、眼片 ${eye} 片` : `已整理 ${head} 个兽头、${eye} 只兽眼`);
 }
-function neckCrop(body,boxes=anns()) {
-  const [x,top,u] = body.bbox_xyxy;
-  const ownHead = boxes.find(h => h.category==="head" && h.instance_id===body.instance_id);
-  if (ownHead) {
-    const [,y1,,y2] = ownHead.bbox_xyxy;
-    return top>y1+.30*(y2-y1);
+function headProtrudesBody(bodyBox,headBox,tol=.005) {
+  const [bx1,by1,bx2,by2] = bodyBox, [hx1,hy1,hx2,hy2] = headBox;
+  return hx1<bx1-tol || hy1<by1-tol || hx2>bx2+tol || hy2>by2+tol;
+}
+function boxInterArea(a,b) {
+  const ix = Math.min(a[2],b[2])-Math.max(a[0],b[0]);
+  const iy = Math.min(a[3],b[3])-Math.max(a[1],b[1]);
+  return ix>0 && iy>0 ? ix*iy : 0;
+}
+function bodyHeadWarnings(boxes=anns()) {
+  const bodies = boxes.filter(a => a.category==="body");
+  const heads = boxes.filter(a => a.category==="head");
+  if (!bodies.length || !heads.length) return [];
+  const out = [];
+  const bodyById = new Map(bodies.map(b => [b.ann_id,b]));
+  const bodyByInst = new Map(bodies.map(b => [b.instance_id,b]));
+  const boundHeadForBody = new Map();
+  const boundHeadIds = new Set();
+  for (const head of heads) {
+    let parentBody = head.parent_ann_id!=null ? bodyById.get(head.parent_ann_id) : null;
+    if (!parentBody && head.parent_ann_id==null) parentBody = bodyByInst.get(head.instance_id) || null;
+    if (parentBody && !boundHeadForBody.has(parentBody.ann_id)) {
+      boundHeadForBody.set(parentBody.ann_id,head);
+      boundHeadIds.add(head.ann_id);
+    }
   }
-  return boxes.some(head => {
-    if (head.category!=="head") return false;
-    const [l,t,r,b] = head.bbox_xyxy;
-    const overlap = Math.min(u,r)-Math.max(x,l);
-    return overlap>=.5*Math.min(u-x,r-l) && top>t+.30*(b-t) && top<=b+.15*(b-t) &&
-      !boxes.some(a => a.category==="body" && a.instance_id===head.instance_id);
-  });
+  for (const body of bodies) {
+    const head = boundHeadForBody.get(body.ann_id);
+    if (head && headProtrudesBody(body.bbox_xyxy,head.bbox_xyxy)) {
+      out.push({code:"BODY_EXCLUDES_HEAD",ann_id:body.ann_id,
+        message:`「身体 #${body.ann_id}」没有完全包住「头 #${head.ann_id}」（头或耳朵探出了身体框外），建议把身体框拉大包住整个头。`});
+    }
+  }
+  const freeBodies = bodies.filter(b => !boundHeadForBody.has(b.ann_id));
+  const freeHeads = heads.filter(h => !boundHeadIds.has(h.ann_id) && h.parent_ann_id==null);
+  if (!freeBodies.length || !freeHeads.length) return out;
+  const enclosed = [];
+  for (const body of freeBodies) {
+    const [bx1,by1,bx2,by2] = body.bbox_xyxy;
+    const area = (bx2-bx1)*(by2-by1);
+    for (const head of freeHeads) {
+      if (!headProtrudesBody(body.bbox_xyxy,head.bbox_xyxy)) {
+        enclosed.push([Math.abs(head.bbox_xyxy[1]-by1),area,body.ann_id,head.ann_id]);
+      }
+    }
+  }
+  enclosed.sort((a,b) => a[0]-b[0] || a[1]-b[1] || a[2]-b[2] || a[3]-b[3]);
+  const matchedBodies = new Set(), matchedHeads = new Set();
+  for (const [,,bid,hid] of enclosed) {
+    if (matchedBodies.has(bid) || matchedHeads.has(hid)) continue;
+    matchedBodies.add(bid); matchedHeads.add(hid);
+    out.push({code:"BODY_HEAD_UNLINKED",ann_id:bid,
+      message:`「身体 #${bid}」里的「头 #${hid}」尚未关联为同一只角色，建议点选或拖拽图层绑定（多毛同框时避免配错对）。`});
+  }
+  const remBodies = freeBodies.filter(b => !matchedBodies.has(b.ann_id));
+  const remHeads = freeHeads.filter(h => !matchedHeads.has(h.ann_id));
+  const overlaps = [];
+  for (const body of remBodies) {
+    const [bx1,by1,bx2,by2] = body.bbox_xyxy;
+    for (const head of remHeads) {
+      const [hx1,hy1,hx2,hy2] = head.bbox_xyxy;
+      const hArea = (hx2-hx1)*(hy2-hy1);
+      const ratio = hArea>0 ? boxInterArea(body.bbox_xyxy,head.bbox_xyxy)/hArea : 0;
+      const horiz = Math.min(bx2,hx2)-Math.max(bx1,hx1);
+      const isNeck = horiz>=.5*Math.min(bx2-bx1,hx2-hx1) && by1>hy1+.30*(hy2-hy1) && by1<=hy2+.15*(hy2-hy1);
+      if (ratio>=.25 || isNeck) {
+        const score = ratio>=.25 ? ratio : (horiz/Math.max(1e-6,hx2-hx1))*.2;
+        overlaps.push([-score,body.ann_id,head.ann_id,body,head]);
+      }
+    }
+  }
+  overlaps.sort((a,b) => a[0]-b[0] || a[1]-b[1] || a[2]-b[2]);
+  const usedBodies = new Set(), usedHeads = new Set();
+  for (const [,bid,hid,body,head] of overlaps) {
+    if (usedBodies.has(bid) || usedHeads.has(hid)) continue;
+    usedBodies.add(bid); usedHeads.add(hid);
+    if (headProtrudesBody(body.bbox_xyxy,head.bbox_xyxy)) {
+      out.push({code:"BODY_EXCLUDES_HEAD",ann_id:bid,
+        message:`「身体 #${bid}」没有完全包住「头 #${hid}」（头或耳朵探出了身体框外），建议把身体框拉大包住整个头。`});
+    }
+  }
+  return out;
+}
+function neckCrop(body,boxes=anns()) {
+  return bodyHeadWarnings(boxes).some(w => w.code==="BODY_EXCLUDES_HEAD" && w.ann_id===body.ann_id);
 }
 function bodyMatches(body,head) {
   const [x,y,u,v] = body.bbox_xyxy, [l,t,r,b] = head.bbox_xyxy;
@@ -2095,9 +2176,17 @@ function report(data) {
   } else {
     content.append(node("p",`共 ${data.total_records ?? state.summary.total} 张 · ${errors.length} 错误 · ${warnings.length} 告警`,errors.length?"error":"ok"));
   }
-  if (errors.length || warnings.length) content.append(node("small","点击图片条目跳转检查。"));
-  errors.forEach(r => content.append(issue(r,r.code==="DRAFT_AUTO_UNREVIEWED"?"warning":"error",true)));
-  warnings.forEach(r => content.append(issue(r,"warning",true)));
+  if (errors.length) {
+    content.append(node("small","以下为需要修复的问题（点击对应条目跳转检查）："));
+    errors.forEach(r => content.append(issue(r,r.code==="DRAFT_AUTO_UNREVIEWED"?"warning":"error",true)));
+  }
+  if (warnings.length) {
+    const warnTip = data.package_name
+      ? "以下为质检建议（非报错，文件已正常打包），点击对应条目可快速跳转复查："
+      : "以下为质检建议（非报错，仅提示复查），点击对应条目可快速跳转复查：";
+    content.append(node("small",warnTip));
+    warnings.forEach(r => content.append(issue(r,"warning",true)));
+  }
 }
 function pendingNotice() {
   if (!pending.size) return false;
@@ -2141,7 +2230,7 @@ function renderPreset(kiger) {
   names = kiger ? {body:"全身主体（含头壳）",head:"头壳",eye:"眼片"} : {body:"全身主体（含头）",head:"兽头",eye:"兽眼"};
   shortNames = kiger ? {body:"全身",head:"头壳",eye:"眼片"} : {body:"全身",head:"头",eye:"眼"};
   tags.kig = kiger ? "Kiger" : "面具系";
-  flags.t[1] = kiger ? "贴边截断" : "贴边残头";
+  flags.t[1] = "画面截断";
   $("domainTip").setAttribute("data-preset",preset);
   $("domainTip").title = $("domainTip").textContent = kiger ? kigerTip : furryTip;
   $("toast").hidden = true;

@@ -32,6 +32,13 @@ _OPTIONAL = {
 }
 _ANN_REQUIRED = {"ann_id", "instance_id", "category", "bbox_xyxy"}
 _FLAGS = {"occluded", "truncated", "small", "blurry"}
+_FLAG_LABELS = {
+    "truncated": "画面截断",
+    "occluded": "局部遮挡",
+    "blurry": "运动微糊",
+    "small": "远景极小",
+}
+_BODY_HEAD_TOL = 0.005
 _COLORS = {"body": "#00cc44", "head": "#0088ff", "eye": "#ff9900"}
 Record = dict[str, Any]
 
@@ -127,97 +134,201 @@ def _check_fields(rec: Record, error, warn, require_positive: bool, strict_l2: b
                 or len(values) != len(set(values))):
             error("INVALID_LIST", f"{key} 必须符合枚举或格式约束且无重复。")
     if not isinstance(rec.get("privacy_scrubbed", False), bool):
-        error("PRIVACY_TYPE", "privacy_scrubbed 必须是布尔值。")
+        error("PRIVACY_TYPE", "路人打码标记（privacy_scrubbed）必须是开关布尔值。")
     if privacy_conflict(rec):
-        error("PRIVACY_CONFLICT", "privacy_scrubbed 与 privacy_status 冲突。")
+        error("PRIVACY_CONFLICT", "路人隐私打码状态不一致，请在工作台重新确认无清晰路人或重新应用打码。")
     if strict_l2 and l2_needs_review(rec):
-        error("L2_UNSCRUBBED", "L2 图片尚未确认路人隐私脱敏。")
+        error("L2_UNSCRUBBED", "L2 公开场景图片尚未确认路人隐私：如有清晰路人正脸请按 M 打码，若无清晰路人请点「确认无清晰路人」。")
     neg = rec.get("neg_category")
     if rec.get("sample_type") == "hard_negative":
         if not isinstance(neg, str) or neg not in ALLOWED_NEG_CATEGORIES:
-            error("NEG_CATEGORY", "困难负样本缺少合法 neg_category。")
+            error("NEG_CATEGORY", "困难负样本尚未选择具体分类，请按 N 选择 10 类难负例之一。")
         if rec.get("annotations") != []:
-            error("NEG_BOXES", "困难负样本 annotations 必须为 []。")
+            error("NEG_BOXES", "困难负样本不能保留标注框，请清空本图所有标注框。")
     elif rec.get("sample_type") == "positive":
         if neg is not None:
-            error("NEG_CATEGORY", "正样本 neg_category 必须为空。")
+            error("NEG_CATEGORY", "正样本不能带有负样本分类标签，请切换样本类型后重新保存。")
         if require_positive and not rec.get("annotations"):
-            error("POSITIVE_EMPTY", "正样本缺少标注。")
+            error("POSITIVE_EMPTY", "正样本还没有任何标注框，请按 Q/W/E 标出目标，或按 N 标记为困难负样本。")
     return safe
+
+
+def _head_protrudes_body(body_box: list[float], head_box: list[float], tol: float = _BODY_HEAD_TOL) -> bool:
+    bx1, by1, bx2, by2 = body_box
+    hx1, hy1, hx2, hy2 = head_box
+    return hx1 < bx1 - tol or hy1 < by1 - tol or hx2 > bx2 + tol or hy2 > by2 + tol
+
+
+def _box_intersection_area(a: list[float], b: list[float]) -> float:
+    ix = min(a[2], b[2]) - max(a[0], b[0])
+    iy = min(a[3], b[3]) - max(a[1], b[1])
+    return ix * iy if ix > 0 and iy > 0 else 0.0
+
+
+def _check_body_head_relations(bodies: list[Record], heads: list[Record], warn) -> None:
+    """Split body-head QC into Rule A (unlinked) and Rule B (geometric protrusion)."""
+    if not bodies or not heads:
+        return
+    body_by_id = {b["ann_id"]: b for b in bodies if _positive_id(b.get("ann_id"))}
+    body_by_inst = {b["instance_id"]: b for b in bodies if _positive_id(b.get("instance_id"))}
+
+    bound_head_for_body: dict[int, Record] = {}
+    bound_head_ids: set[int] = set()
+    for head in heads:
+        hid = head.get("ann_id")
+        if not _positive_id(hid):
+            continue
+        pid = head.get("parent_ann_id")
+        parent_body = body_by_id.get(pid) if _positive_id(pid) else None
+        if parent_body is None and pid is None and _positive_id(head.get("instance_id")):
+            parent_body = body_by_inst.get(head["instance_id"])
+        if parent_body is not None and _positive_id(parent_body.get("ann_id")):
+            bid = parent_body["ann_id"]
+            if bid not in bound_head_for_body:
+                bound_head_for_body[bid] = head
+                bound_head_ids.add(hid)
+
+    # Step 1: bound pairs -> Rule B (any side protrudes beyond tolerance)
+    for body in bodies:
+        bid = body.get("ann_id")
+        if not _positive_id(bid) or bid not in bound_head_for_body:
+            continue
+        head = bound_head_for_body[bid]
+        if _head_protrudes_body(body["bbox_xyxy"], head["bbox_xyxy"]):
+            warn(
+                "BODY_EXCLUDES_HEAD",
+                f"「身体 #{bid}」没有完全包住「头 #{head['ann_id']}」（头或耳朵探出了身体框外），建议把身体框拉大包住整个头。",
+                bid,
+            )
+
+    free_bodies = [b for b in bodies if _positive_id(b.get("ann_id")) and b["ann_id"] not in bound_head_for_body]
+    free_heads = [h for h in heads if _positive_id(h.get("ann_id")) and h["ann_id"] not in bound_head_ids
+                  and h.get("parent_ann_id") is None]
+    if not free_bodies or not free_heads:
+        return
+
+    # Step 2a: 1-to-1 geometrically enclosed unlinked body-head pairs -> Rule A (BODY_HEAD_UNLINKED)
+    enclosed_candidates = []
+    for body in free_bodies:
+        bx1, by1, bx2, by2 = body["bbox_xyxy"]
+        b_area = (bx2 - bx1) * (by2 - by1)
+        for head in free_heads:
+            if not _head_protrudes_body(body["bbox_xyxy"], head["bbox_xyxy"]):
+                top_gap = abs(head["bbox_xyxy"][1] - by1)
+                enclosed_candidates.append((top_gap, b_area, body["ann_id"], head["ann_id"], body, head))
+    enclosed_candidates.sort(key=lambda item: item[:4])
+    matched_bodies: set[int] = set()
+    matched_heads: set[int] = set()
+    for _, _, bid, hid, _, _ in enclosed_candidates:
+        if bid in matched_bodies or hid in matched_heads:
+            continue
+        matched_bodies.add(bid)
+        matched_heads.add(hid)
+        warn(
+            "BODY_HEAD_UNLINKED",
+            f"「身体 #{bid}」里的「头 #{hid}」尚未关联为同一只角色，建议点选或拖拽图层绑定（多毛同框时避免配错对）。",
+            bid,
+        )
+
+    # Step 2b: remaining unmatched bodies vs unlinked heads -> Rule B (protrusion / neck-crop)
+    rem_bodies = [b for b in free_bodies if b["ann_id"] not in matched_bodies]
+    rem_heads = [h for h in free_heads if h["ann_id"] not in matched_heads]
+    overlap_candidates = []
+    for body in rem_bodies:
+        bx1, by1, bx2, by2 = body["bbox_xyxy"]
+        for head in rem_heads:
+            hx1, hy1, hx2, hy2 = head["bbox_xyxy"]
+            h_area = (hx2 - hx1) * (hy2 - hy1)
+            inter = _box_intersection_area(body["bbox_xyxy"], head["bbox_xyxy"])
+            overlap_ratio = inter / h_area if h_area > 0 else 0.0
+            horiz = min(bx2, hx2) - max(bx1, hx1)
+            neck_crop = (
+                horiz >= 0.5 * min(bx2 - bx1, hx2 - hx1)
+                and by1 > hy1 + 0.30 * (hy2 - hy1)
+                and by1 <= hy2 + 0.15 * (hy2 - hy1)
+            )
+            if overlap_ratio >= 0.25 or neck_crop:
+                score = overlap_ratio if overlap_ratio >= 0.25 else (horiz / max(1e-6, hx2 - hx1)) * 0.2
+                overlap_candidates.append((-score, body["ann_id"], head["ann_id"], body, head))
+    overlap_candidates.sort(key=lambda item: item[:3])
+    used_bodies: set[int] = set()
+    used_heads: set[int] = set()
+    for _, bid, hid, body, head in overlap_candidates:
+        if bid in used_bodies or hid in used_heads:
+            continue
+        used_bodies.add(bid)
+        used_heads.add(hid)
+        if _head_protrudes_body(body["bbox_xyxy"], head["bbox_xyxy"]):
+            warn(
+                "BODY_EXCLUDES_HEAD",
+                f"「身体 #{bid}」没有完全包住「头 #{hid}」（头或耳朵探出了身体框外），建议把身体框拉大包住整个头。",
+                bid,
+            )
 
 
 def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
     if not isinstance(annotations, list):
-        error("ANNOTATIONS_TYPE", "annotations 必须为数组。")
+        error("ANNOTATIONS_TYPE", "标注列表格式无效（须为数组）。")
         return
     by_id = {}
     head_instances = set()
     body_instances = set()
-    bodies, head_by_instance = [], {}
+    bodies, heads = [], []
     for index, ann in enumerate(annotations):
         if not isinstance(ann, dict):
-            error("ANNOTATION_TYPE", f"annotations[{index}] 必须为对象。")
+            error("ANNOTATION_TYPE", f"第 {index + 1} 条标注格式无效。")
             continue
         aid = ann.get("ann_id")
         if not _positive_id(aid):
-            error("ANN_ID", f"annotations[{index}].ann_id 必须为正整数。")
+            error("ANN_ID", f"第 {index + 1} 条标注缺少有效的正整数编号。")
             aid = None
         elif aid in by_id:
-            error("DUPLICATE_ANN_ID", "ann_id 重复。", aid)
+            error("DUPLICATE_ANN_ID", "标注框编号重复，请重新保存或清理异常记录。", aid)
         else:
             by_id[aid] = ann
         extra = ann.keys() - _ANN_REQUIRED - _FLAGS - {"parent_ann_id"}
         if extra or not _ANN_REQUIRED.issubset(ann):
-            error("ANNOTATION_FIELDS", f"标注字段缺失或包含未知字段 {sorted(extra)}。", aid)
+            error("ANNOTATION_FIELDS", f"标注记录字段缺失或包含未知属性 {sorted(extra)}。", aid)
         if not _positive_id(ann.get("instance_id")):
-            error("INSTANCE_ID", "instance_id 必须为正整数。", aid)
+            error("INSTANCE_ID", "角色编号必须为正整数，请重新整理父子归属。", aid)
         category = ann.get("category")
         instance = ann.get("instance_id")
         if category == "head" and _positive_id(instance):
             if instance in head_instances:
-                error("DUPLICATE_HEAD_INSTANCE", "同一角色编号不能绑定多个头框。", aid)
+                error("DUPLICATE_HEAD_INSTANCE", "同一角色编号下不能绑定多个头框，请拖拽图层或拆分角色。", aid)
             head_instances.add(instance)
         if category == "body" and _positive_id(instance):
             if instance in body_instances:
-                error("DUPLICATE_BODY_INSTANCE", "同一角色编号不能绑定多个身体框。", aid)
+                error("DUPLICATE_BODY_INSTANCE", "同一角色编号下不能绑定多个身体框，请拆分角色。", aid)
             body_instances.add(instance)
         if not isinstance(category, str) or category not in ALLOWED_CATEGORIES:
-            error("CATEGORY", "category 必须为 body、head 或 eye。", aid)
+            error("CATEGORY", "标注类别必须是全身（body）、兽头（head）或兽眼（eye）。", aid)
         for flag in sorted(_FLAGS.intersection(ann)):
             if not isinstance(ann[flag], bool):
-                error("FLAG_TYPE", f"{flag} 必须为布尔值。", aid)
+                label = _FLAG_LABELS.get(flag, flag)
+                error("FLAG_TYPE", f"特殊情况标记「{label}（{flag}）」必须是开关布尔值。", aid)
         box = ann.get("bbox_xyxy")
         if not _box_valid(box):
-            error("INVALID_BOX", "bbox_xyxy 必须是有序、有限且在 [0,1] 内的四个坐标。", aid)
+            error("INVALID_BOX", "标注框坐标无效或越界，请删除该异常框后重新绘制。", aid)
             continue
         x1, y1, x2, y2 = box
         if category == "body":
             bodies.append(ann)
-        elif category == "head" and _positive_id(instance):
-            head_by_instance.setdefault(instance, ann)
+        elif category == "head":
+            heads.append(ann)
         dx, dy = x2 - x1, y2 - y1
         if (min(dx, dy) + 1e-15 < bounds["min_box_side_norm"]
                 or dx * dy + 1e-15 < bounds["min_box_area_norm"]):
-            error("BOX_TOO_SMALL", "框边长或面积低于策略下限。", aid)
+            error("BOX_TOO_SMALL", "标注框太小（可能误点拖出碎框），请放大检查或按 Delete 删除。", aid)
         if category == "head" and min(x1, y1, 1-x2, 1-y2) < .02 and ann.get("truncated") is not True:
-            warn("BORDER_HEAD", "头框贴边，请检查 truncated 标记。", aid)
+            head_tag = f"「头 #{aid}」" if _positive_id(aid) else "该头框"
+            warn(
+                "BORDER_HEAD",
+                f"{head_tag}贴到画面边缘了：如果耳朵或脸有一部分被裁出画外，请勾选「画面截断（truncated）」；若整颗头都在画内，忽略即可。",
+                aid,
+            )
 
-    unlinked_heads = [head for iid, head in head_by_instance.items() if iid not in body_instances]
-    for body in bodies:
-        left, top, right, _ = body["bbox_xyxy"]
-        instance = body.get("instance_id")
-        own_head = head_by_instance.get(instance) if _positive_id(instance) else None
-        for head in [own_head] if own_head is not None else unlinked_heads:
-            x1, y1, x2, y2 = head["bbox_xyxy"]
-            if top <= y1 + .30 * (y2 - y1):
-                continue
-            if own_head is None:
-                overlap = min(right, x2) - max(left, x1)
-                if overlap < .5 * min(right - left, x2 - x1) or top > y2 + .15 * (y2 - y1):
-                    continue
-            warn("BODY_EXCLUDES_HEAD", "全身主体 Body 未包住兽头 Head，建议从头顶完整框住全身主体。",
-                 body.get("ann_id"))
-            break
+    _check_body_head_relations(bodies, heads, warn)
 
     counts = Counter()
     for ann in annotations:
@@ -229,20 +340,20 @@ def _check_annotations(annotations: Any, bounds: Record, error, warn) -> None:
         parent = by_id.get(pid) if _positive_id(pid) else None
         if (parent is None or category not in ("eye", "head")
                 or parent.get("category") != ("head" if category == "eye" else "body")):
-            error("INVALID_PARENT", "parent_ann_id 未指向正确的父框。", aid)
+            error("INVALID_PARENT", "该框未正确关联到所属父框（兽眼需挂在兽头下，兽头需挂在全身主体下），请选中后按 Tab 或拖拽图层重新绑定。", aid)
             continue
         if parent.get("instance_id") != ann.get("instance_id"):
-            error("PARENT_INSTANCE", "父子框 instance_id 不一致。", aid)
+            error("PARENT_INSTANCE", "父子框所属角色编号不一致，请点击「整理父子归属」或拖拽图层重新挂载。", aid)
         if category == "eye":
             counts[pid] += 1
             head, eye = parent.get("bbox_xyxy"), ann.get("bbox_xyxy")
             if _box_valid(head) and _box_valid(eye) and not _contains(
                 head, eye, bounds["eye_in_head_expansion_ratio"]
             ):
-                error("EYE_OUTSIDE", "眼心超出父头扩展范围。", aid)
+                error("EYE_OUTSIDE", "兽眼中心超出了所属兽头范围，请检查是否挂错了兽头（按 Tab 或拖拽图层切换父头）。", aid)
     for pid, count in counts.items():
         if count > bounds["max_eyes_per_head"]:
-            error("TOO_MANY_EYES", f"同一头框下有 {count} 只眼，超过策略上限。", pid)
+            error("TOO_MANY_EYES", f"「头 #{pid}」下挂了 {count} 只眼（最多允许 {bounds['max_eyes_per_head']} 只），请检查是否把旁边角色的眼睛挂错到了这个头上。", pid)
 
 
 def verify_container(path: Path) -> str:
@@ -370,7 +481,7 @@ def _validate_records(
         skipped = skip_rejected and rec.get("review_status") == "rejected"
         safe = _check_fields(rec, issue, warn, require_positive_annotations and not skipped, strict_l2_scrubbed)
         if require_reviewed and rec.get("review_status") == "draft_auto":
-            issue("DRAFT_AUTO_UNREVIEWED", "自动预标尚未经人工审核确认，请在工作台按 Enter 确认。")
+            issue("DRAFT_AUTO_UNREVIEWED", "当前为导入或自动预标草稿，尚未人工复核，请检查无误后按 Enter 通过。")
         for key, values in seen.items():
             value = rec.get(key)
             if isinstance(value, str):
