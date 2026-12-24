@@ -1,0 +1,387 @@
+"""Exercise the real launcher and its managed Studio using synthetic local data."""
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+from PIL import Image
+
+from openfurryaf_data.cli import main
+from openfurryaf_data.contracts import ALLOWED_CONSENT_TIERS, ALLOWED_SCENE_TAGS, ALLOWED_STYLE_TAGS
+from openfurryaf_data.errors import ConsentError, PathSafetyError
+from openfurryaf_data.launcher_server import LauncherServer
+from openfurryaf_data.raw_preview import RAW_EXTENSIONS
+try:
+    from test_studio_server import ROOT, request
+except ModuleNotFoundError:
+    from tests.test_studio_server import ROOT, request
+
+ASSETS = ROOT / "src" / "openfurryaf_data" / "assets"
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=ROOT, prefix="ofaf-launcher-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "originals"
+        self.source.mkdir()
+        Image.new("RGB", (720, 480), "gray").save(self.source / "private-name.png")
+        self.batch = self.root / "batch"
+        self.data = dict(input_dir=str(self.source), output_dir=str(self.batch), shoot_id="shoot_demo01",
+                         scene_tags=["outdoor_natural"], consent_tier="L1_dual_consent", open_studio=True)
+        self.model = self.root / "model.jsonl"
+        self.key = "shoot_demo01_0001"
+        self.model.write_text(json.dumps({"image_id": self.key, "annotations": [
+            {"category": "head", "bbox_xyxy": [.2, .2, .6, .6]}
+        ]}) + "\n", encoding="utf-8")
+        self.overlay = [f"Model A={self.model}"]
+        self.server = LauncherServer()
+        self.auth = [("X-OFAF-Token", self.server.token)]
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(.02,), daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        self.server.shutdown()
+        self.thread.join(5)
+        self.server.server_close()
+        self.assertFalse(self.thread.is_alive())
+
+    def api(self, path, data=None, status=200, headers=None):
+        code, meta, raw = request(self.port, "/api/" + path, data, self.auth if headers is None else headers)
+        self.assertEqual(code, status, raw[:600])
+        self.assertEqual(meta["Cache-Control"], "no-store")
+        self.assertEqual(meta["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(meta["Referrer-Policy"], "no-referrer")
+        return json.loads(raw)
+
+    def child_state(self, data):
+        child = urlsplit(data["studio_url"])
+        self.assertEqual(child.hostname, "127.0.0.1")
+        token = parse_qs(child.query)["token"][0]
+        self.assertNotEqual(token, self.server.token)
+        code, _, raw = request(child.port, "/api/state", headers=[("X-OFAF-Token", token)])
+        self.assertEqual(code, 200)
+        state = json.loads(raw)
+        self.assertEqual([r["image_id"] for r in state["records"]], [self.key])
+        self.assertNotIn("private-name", str(state))
+        return state
+
+    def test_automatic_port_retries_when_fetch_would_block_it(self):
+        with patch("openfurryaf_data.studio_server._FETCH_BLOCKED_PORTS") as blocked:
+            blocked.__contains__.side_effect = [True, False]
+            with LauncherServer() as server:
+                self.assertEqual(blocked.__contains__.call_count, 2)
+                self.assertEqual(server.server_address, server.socket.getsockname())
+                self.assertEqual(server.server_port, server.socket.getsockname()[1])
+
+    def test_config_and_security(self):
+        for host in ("::1", "0.0.0.0", "localhost"):
+            with self.assertRaises(PathSafetyError):
+                LauncherServer(host=host)
+        self.assertEqual(self.server.server_address, ("127.0.0.1", self.port))
+        cfg = self.api("config")
+        self.assertEqual({x["id"] for x in cfg["scene_tags"]}, ALLOWED_SCENE_TAGS)
+        self.assertEqual({x["id"] for x in cfg["style_tags"]}, ALLOWED_STYLE_TAGS)
+        self.assertEqual(len(cfg["neg_categories"]), 10)
+        self.assertEqual(set(cfg["consent_tiers"]), ALLOWED_CONSENT_TIERS)
+        self.assertEqual(set(cfg["raw_extensions"]), RAW_EXTENSIONS)
+        self.assertEqual((cfg["default_max_edge"], cfg["default_raw_min_long_edge"]), (2048, 1280))
+        self.assertIsInstance(cfg["native_picker_available"], bool)
+        self.assertIsNone(cfg["studio_url"])
+        for headers in ([], [("X-OFAF-Token", "wrong")], self.auth * 2):
+            self.api("config", status=401, headers=headers)
+            self.api("shutdown?token=" + self.server.token, {}, 401, headers)
+        for extra in [("Host", "example.org"), ("Origin", "https://example.org"),
+                      ("Referer", f"http://127.0.0.1:{self.port}@example.org/")]:
+            self.api("ingest-and-open", self.data, 403, self.auth + [extra])
+        self.assertFalse(self.batch.exists())
+        for suffix in ("", "?token=wrong"):
+            self.assertEqual(request(self.port, "/" + suffix, headers=self.auth)[0], 401)
+        code, headers, page = request(self.port, "/?token=" + self.server.token)
+        self.assertEqual(code, 200)
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(page, (ASSETS / "launcher_ui.html").read_bytes())
+        self.assertNotIn(self.server.token.encode(), page)
+        for path in ("/images/private-name.png", "/thumbs/private-name.png", "/originals/private-name.png"):
+            self.assertEqual(request(self.port, path, headers=self.auth)[0], 404)
+
+    def test_inspect_folder_only_aggregates(self):
+        folder = self.source / "images"
+        nested = folder / "nested"
+        nested.mkdir(parents=True)
+        for file in (folder / "private.NEF", nested / "secret.nef", nested / "name.ARW",
+                     folder / "hidden.JPG", nested / "nested.jsonl", self.source / "raw_manifest.jsonl"):
+            file.write_bytes(b"do-not-return")
+        result = self.api("inspect-folder", {"path": str(self.source)})
+        self.assertEqual(result["standard_image_count"], 2)
+        self.assertEqual(result["raw_image_count"], 3)
+        self.assertEqual(result["raw_by_ext"], {".nef": 2, ".arw": 1})
+        self.assertEqual(result["subfolders"], [{"name": "images", "standard_count": 1, "raw_count": 3}])
+        self.assertTrue(result["has_images_subdir"])
+        self.assertEqual(result["detected_manifests"], ["raw_manifest.jsonl"])
+        self.assertNotRegex(str(result), "private|hidden|secret|do-not-return|nested")
+        self.assertFalse(self.api("inspect-folder", {"path": str(self.batch)})["exists"])
+        self.assertFalse(self.api("inspect-folder", {"path": str(self.model)})["is_dir"])
+        with patch("openfurryaf_data.launcher_server._SCAN_LIMIT", 2):
+            self.assertTrue(self.api("inspect-folder", {"path": str(self.source)})["truncated"])
+
+    def test_native_dialog_is_post_only_and_destroyed(self):
+        tk = MagicMock()
+        with patch.dict(sys.modules, {"tkinter": tk, "tkinter.filedialog": tk.filedialog}):
+            self.api("pick-path", status=404)
+            self.api("pick-path", {"kind": "dir"}, 401, [])
+            self.api("pick-path", {"kind": "other"}, 400)
+            tk.Tk.assert_not_called()
+            tk.filedialog.askdirectory.return_value = str(self.source)
+            self.assertEqual(self.api("pick-path", {"kind": "dir", "title": "选择目录",
+                                                   "initial_dir": str(self.root)})["path"], str(self.source))
+            root = tk.Tk.return_value
+            root.withdraw.assert_called_once()
+            root.attributes.assert_called_once_with("-topmost", True)
+            root.destroy.assert_called_once()
+            tk.filedialog.askopenfilename.return_value = ""
+            self.assertEqual(self.api("pick-path", {"kind": "file"}),
+                             {"ok": True, "cancelled": True, "path": None})
+            tk.filedialog.askopenfilename.side_effect = RuntimeError("no display")
+            self.assertEqual(self.api("pick-path", {"kind": "file"})["error_code"], "PICKER_UNAVAILABLE")
+            self.assertEqual(root.destroy.call_count, 3)
+
+    def test_consent_and_validation_before_publication(self):
+        missing = self.data.copy()
+        del missing["consent_tier"]
+        for data in [missing, dict(missing, consent_tier="L3"), dict(missing, consent_tier=[])]:
+            self.assertEqual(self.api("ingest-and-open", data, 400)["error_code"], ConsentError.error_code)
+        for invalid in (dict(model_labels=self.overlay * 9), dict(model_labels=["x"]), dict(model_labels=[42]),
+                        dict(include_raw="true"), dict(raw_min_long_edge=True), dict(max_edge=2561),
+                        dict(scene_tags=[]), dict(open_studio=1), dict(input_dir=42), dict(with_labels_path=False)):
+            self.api("ingest-and-open", self.data | invalid, 400)
+        self.assertFalse(self.batch.exists())
+        self.assertIsNone(self.server._studio_server)
+
+    def test_ingest_open_with_overlay_and_shutdown(self):
+        data = self.api("ingest-and-open", dict(self.data, include_raw=True, raw_min_long_edge=1280,
+                                                model_labels=self.overlay))
+        self.assertEqual(data["ingest_result"]["ingested_count"], 1)
+        self.assertEqual(data["ingest_result"]["raw_extracted_count"], 0)
+        self.assertEqual(data["studio_url"], self.api("config")["studio_url"])
+        state = self.child_state(data)
+        self.assertEqual(state["records"][0]["consent_tier"], "L1_dual_consent")
+        layer, = state["model_overlays"]
+        self.assertEqual(layer["name"], "Model A")
+        self.assertEqual(layer["by_image"][self.key][0]["category"], "head")
+        thread, child = self.server._studio_thread, self.server._studio_server
+        self.api("shutdown", {})
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(child.fileno(), -1)
+        self.assertIsNone(self.server._studio_server)
+
+    def test_gui_prelabels_and_cli_raw_summary(self):
+        labels = self.root / "labels"
+        labels.mkdir()
+        (labels / "private-name.txt").write_bytes(b"0 .5 .5 .25 .4\n")
+        classes = labels / "classes.txt"
+        classes.write_bytes(b"head\n")
+        opened = self.api("ingest-and-open", dict(self.data, with_labels_path=str(labels), label_format="yolo",
+                                                  classes_path=str(classes), labels_oriented_as="raw"))
+        record, = self.child_state(opened)["records"]
+        self.assertEqual(record["review_status"], "draft_auto")
+        self.assertEqual(record["annotations"][0]["category"], "head")
+
+        preview = io.BytesIO()
+        Image.new("RGB", (1600, 960), "gray").save(preview, "JPEG")
+        (self.source / "private.cr3").write_bytes(b"synthetic" + preview.getvalue())
+        cli = ["ingest", "--input", str(self.source), "--out", str(self.root / "cli"),
+               "--shoot-id", self.data["shoot_id"], "--consent", self.data["consent_tier"],
+               "--scene", "outdoor_natural", "--include-raw", "--raw-min-long-edge", "1500"]
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(main(cli), 0)
+            self.assertIn("RAW 提取 1 张", out.getvalue())
+            self.assertIn("黑白预览", out.getvalue())
+        data = self.api("ingest-and-open", dict(self.data, include_raw=True, output_dir=str(self.root / "raw"),
+                                                open_studio=False, raw_min_long_edge=1601))
+        self.assertEqual(data["ingest_result"]["raw_extracted_count"], 0)
+        self.assertEqual(len(data["ingest_result"]["rejected"]), 1)
+
+    def test_open_folder_and_manifest_replaces_previous_child(self):
+        stray = self.root / "nonempty"
+        stray.mkdir()
+        (stray / "stray.jpg").write_bytes(b"keep")
+        self.assertEqual(self.api("ingest-and-open", dict(self.data, output_dir=str(stray)), 400)["error_code"],
+                         PathSafetyError.error_code)
+        data = self.api("ingest-and-open", dict(self.data, open_studio=False, consent_tier="L2_public_scrubbed"))
+        self.assertIsNone(data["studio_url"])
+        manifest = self.batch / "raw_manifest.jsonl"
+        self.api("ingest-and-open", self.data, 400)
+        opened = self.api("open-studio", {"path": str(self.batch), "model_labels": self.overlay})
+        self.assertEqual(opened["manifest_path"], str(manifest))
+        self.assertEqual(self.child_state(opened)["model_overlays"][0]["name"], "Model A")
+        child, thread = self.server._studio_server, self.server._studio_thread
+        hints = self.root / "qc.jsonl"
+        hints.write_text(json.dumps({"image_id": self.key, "hint_type": "missing_head", "message": "复核"}) + "\n",
+                         encoding="utf-8")
+        reopened = self.api("open-studio", {"manifest_path": str(manifest), "images_dir": str(self.batch / "images"),
+                                            "model_labels": self.overlay, "qc_hints": str(hints)})
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(child.fileno(), -1)
+        state = self.child_state(reopened)
+        self.assertEqual([layer["name"] for layer in state["model_overlays"]], ["Model A", "质检提示"])
+        labeled = self.batch / "labeled_manifest.jsonl"
+        shutil.copyfile(manifest, labeled)
+        self.assertEqual(self.api("open-studio", {"manifest_path": str(self.batch)})["manifest_path"], str(labeled))
+        thread = self.server._studio_thread
+        self.stop()
+        self.assertFalse(thread.is_alive())
+
+    def test_published_batch_recoverable_after_overlay_mismatch(self):
+        self.model.write_text('{"image_id":"other","annotations":[]}\n', encoding="utf-8")
+        data = self.api("ingest-and-open", dict(self.data, model_labels=self.overlay), 400)
+        self.assertEqual(data["error_code"], "STUDIO_OPEN_FAILED")
+        self.child_state(self.api("open-studio", {"path": data["ingest_result"]["manifest_path"]}))
+
+    def test_gui_help_and_browser_opt_in(self):
+        out = subprocess.run([sys.executable, "-B", "-m", "openfurryaf_data", "gui", "--help"],
+                             capture_output=True, timeout=10, check=True)
+        for flag in (b"--host", b"--port", b"--open", b"--no-open"):
+            self.assertIn(flag, out.stdout)
+        self.assertNotIn(b"--manifest", out.stdout)
+        for flags in ([], ["--no-open"], ["--open"]):
+            with patch.object(LauncherServer, "serve_forever"), patch("webbrowser.open") as launch, \
+                    patch("sys.stdout", new_callable=io.StringIO) as stream:
+                self.assertEqual(main(["gui", "--json", *flags]), 0)
+                url = json.loads(stream.getvalue())["url"]
+                self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/\?token=\S+$")
+                if flags == ["--open"]:
+                    launch.assert_called_once_with(url)
+                else:
+                    launch.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional")
+    def test_launcher_preset_and_authenticated_studio_handoff(self):
+        node = shutil.which("node")
+        if subprocess.check_output([node, "-p", "typeof fetch"], timeout=10).strip() != b"function":
+            self.skipTest("Node lacks built-in fetch")
+        page = (ASSETS / "launcher_ui.html").read_text(encoding="utf-8")
+        script, = re.findall(r"<script>(.*?)</script>", page, re.S)
+        dom = r"""
+const check = require("node:assert/strict"), location = new URL(process.env.LAUNCHER_URL);
+const history = {replaceState(){location.search="";}}, launched = [];
+const window = {open(url){launched.push(url);},addEventListener(){}}, confirm = ()=>true;
+const fetch = (path,opts)=>global.fetch(new URL(path,location),opts);
+const storage = new Map();
+const localStorage = {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+class Element {
+  constructor(){this.children=[]; this.dataset={}; this.value="";}
+  setAttribute(k,v){this[k]=v;}
+  getAttribute(k){return this[k];}
+  removeAttribute(k){delete this[k];}
+  append(...els){this.children.push(...els);}
+  querySelectorAll(){return this.children.filter(el=>el["aria-pressed"]==="true");}
+  checkValidity(){return true;}
+  showModal(){this.open=true;}
+  close(){this.open=false;}
+  addEventListener(){}
+}
+const elements = new Map(), document = {
+  createElement:()=>new Element(),querySelectorAll:()=>[],
+  getElementById(id){if(!elements.has(id)) elements.set(id,new Element()); return elements.get(id);}
+};
+for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],["sample",["positive","hard_negative"]]]){
+  for(const value of values){
+    const b = value==="positive" ? document.getElementById("positive") : new Element();
+    b.dataset.value=value;
+    b.setAttribute("aria-pressed",String(value==="positive" || value==="L1_dual_consent"));
+    document.getElementById(group).append(b);
+  }
+}
+"""
+        actions = r"""
+(async()=>{
+  for(let i=0;i<500 && !$("negatives").children.length;i++) await new Promise(r=>setTimeout(r,10));
+  check.equal(location.search,"");
+  check.equal(preset,"furry"); check.equal($("positive").textContent,"正样本");
+  const chip=(id,value)=>$(id).children.find(b=>b.dataset.value===value);
+  const kig=chip("styles","kig"), human=chip("negatives","human_or_cosplayer");
+  check.equal(kig.textContent,"Kig 面具风");
+  check.equal(human.textContent,"真人/漫展路人/非兽装Coser");
+  $("sample").children[1].onclick(); human.onclick(); kig.onclick();
+  $("settings").onclick(); check.ok($("settingsDialog").open);
+  $("presetKiger").onclick(); $("settingsClose").onclick();
+  check.equal(storage.get("ofaf_domain_preset"),"kiger");
+  check.ok(!$("presetBadge").hidden); check.ok($("presetInfo").hidden);
+  check.equal($("positive").textContent,"正样本（Kiger）");
+  check.equal(kig.textContent,"Kiger");
+  check.equal(human.textContent,"真人 / 真人 Coser（禁混入）");
+  check.equal(human.title,"漫展路人、彩色假发/头饰/天使翼 Coser");
+  check.equal($("negatives").children.length,10);
+  check.equal(chip("negatives","real_dog").textContent,"纯真狗");
+  check.deepEqual(selected("tiers"),["L1_dual_consent"]);
+  check.ok(/^shoot_[a-z0-9]{6,32}$/.test($("shootId").value));
+  check.deepEqual(selected("scenes"),["convention_indoor"]);
+  check.deepEqual(selected("styles"),["kig"]);
+  check.deepEqual(selected("negatives"),["human_or_cosplayer"]);
+  $("inputDir").value=process.env.INPUT_DIR; $("inputDir").oninput();
+  check.ok($("outputDir").value.startsWith(process.env.INPUT_DIR+"_ofaf_"));
+  check.deepEqual(selected("tiers"),["L1_dual_consent"]);
+  $("outputDir").value=process.env.OUTPUT_DIR;
+  $("shootId").value="shoot_demo01"; $("maxEdge").value="2048"; $("orientation").value="transposed";
+  check.equal(missing(),"");
+  async function openAndVerify(){
+    const count=launched.length;
+    await $("run").onclick();
+    check.equal(launched.length,count+1,$("status").textContent);
+    const url = new URL(launched.at(-1));
+    check.equal(url.searchParams.get("preset"),"kiger");
+    check.ok(url.searchParams.get("token"));
+    check.equal($("openStudio").href,url.href);
+    check.equal($("direct").textContent,url.href);
+    const response = await fetch(url);
+    check.equal(response.status,200);
+    check.match(await response.text(),/OpenFurryAF Studio/);
+  }
+  await openAndVerify();
+  $("existing").onclick(); $("manifest").value=process.env.OUTPUT_DIR;
+  await openAndVerify();
+  $("settings").onclick(); $("presetFurry").onclick(); $("settingsClose").onclick();
+  check.equal(new URL($("direct").href).searchParams.get("preset"),"furry");
+  check.equal(kig.textContent,"Kig 面具风"); check.equal(human.textContent,"真人/漫展路人/非兽装Coser");
+  check.equal(storage.get("ofaf_domain_preset"),"furry");
+  localStorage.getItem=localStorage.setItem=()=>{throw Error("restricted");};
+  check.equal(storedPreset(),"furry"); $("presetKiger").onclick(); check.equal(preset,"kiger");
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        run = subprocess.run([node, "-"], input=(dom + script + actions).encode(), capture_output=True, timeout=25,
+                             env=dict(os.environ, LAUNCHER_URL=self.server.url, INPUT_DIR=str(self.source),
+                                      OUTPUT_DIR=str(self.batch)))
+        self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", "replace"))
+        row = json.loads((self.batch / "raw_manifest.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(row["sample_type"], "hard_negative")
+        self.assertEqual(row["neg_category"], "human_or_cosplayer")
+        self.assertEqual(row["style_tags"], ["kig"])
+        self.assertNotIn("preset", row)
+
+    def test_ui_offline_and_javascript(self):
+        for name in ("launcher_ui.html", "studio_ui.html"):
+            page = (ASSETS / name).read_bytes()
+            self.assertNotRegex(page, rb"(?i)https?://|innerHTML|\beval\s*\(")
+            scripts = re.findall(rb"<script>(.*?)</script>", page, re.S)
+            self.assertTrue(scripts)
+            if node := shutil.which("node"):
+                for script in scripts:
+                    result = subprocess.run([node, "--check"], input=script, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))

@@ -12,6 +12,7 @@ LICENSE text eol=lf
 *.yaml text eol=lf
 *.toml text eol=lf
 *.sh text eol=lf
+*.bat text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 *.png binary

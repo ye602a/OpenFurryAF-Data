@@ -36,7 +36,7 @@ def _parser() -> _Parser:
 
     def command(name, help_text, *, out=None, policy=False):
         p = commands.add_parser(name, help=help_text, description=help_text)
-        if name != "ingest":
+        if name not in ("ingest", "gui"):
             p.add_argument("--manifest", dest="manifest_path", required=True, type=Path)
         if out:
             p.add_argument("--out", dest=out, type=Path, required=True,
@@ -54,6 +54,8 @@ def _parser() -> _Parser:
     p.add_argument("--sample-type", choices=("positive", "hard_negative"), default="positive")
     p.add_argument("--neg-category")
     p.add_argument("--max-edge", type=int, default=DEFAULT_MAX_EDGE)
+    p.add_argument("--include-raw", action="store_true", help="同时提取 RAW 最大内嵌 JPEG。")
+    p.add_argument("--raw-min-long-edge", type=int, default=1280, help="RAW 内嵌图最低长边，默认 1280 像素。")
     p.add_argument("--consent-ref-hash")
     p.add_argument("--jpeg-quality", type=int, default=92)
     p.add_argument("--strict-corrupt", action="store_true")
@@ -120,12 +122,14 @@ def _parser() -> _Parser:
     p.add_argument("--model-labels", action="append", metavar="NAME=PATH",
                    help="叠加模型结果，支持清单、质检 JSONL、COCO JSON 或 YOLO 目录。含质检提示最多 8 组，对应按键 2–9。")
     p.add_argument("--qc-hints", type=Path, help="可选的 JSONL 质检提示。")
-    p.add_argument("--host", default="127.0.0.1", help="仅允许 127.0.0.1。")
-    p.add_argument("--port", type=int, default=0, help="默认由系统分配空闲端口。")
-    p.add_argument("--open", dest="open_browser", action="store_true", default=False,
-                   help="启动后自动打开浏览器。默认仅打印本机链接。")
-    p.add_argument("--no-open", dest="open_browser", action="store_false",
-                   help="仅打印本机链接，兼容已有脚本。")
+    gui = command("gui", "在本机浏览器新建脱敏批次或打开已有标注工作台。")
+    for sub in (p, gui):
+        sub.add_argument("--host", default="127.0.0.1", help="仅允许 127.0.0.1。")
+        sub.add_argument("--port", type=int, default=0, help="默认由系统分配空闲端口。")
+        sub.add_argument("--open", dest="open_browser", action="store_true", default=False,
+                         help="启动后自动打开浏览器。默认仅打印本机链接。")
+        sub.add_argument("--no-open", dest="open_browser", action="store_false",
+                         help="仅打印本机链接，兼容已有脚本。")
     return parser
 
 
@@ -207,16 +211,24 @@ def _run(command, **args):
     raise OfaError("未知子命令。", error_code="INVALID_ARGUMENT")
 
 
-def _studio(options, machine):
-    from .studio_server import StudioServer
+def _serve(options, machine):
+    if options.command == "gui":
+        from .launcher_server import LauncherServer
 
-    with StudioServer(options.manifest_path, images_dir=options.images_dir, qc_hints=options.qc_hints,
-                      model_labels=options.model_labels, policy_path=options.policy_path,
-                      host=options.host, port=options.port) as server:
-        startup = {"ok": True, "url": server.url, "host": server.server_address[0],
-                   "port": server.server_port, "manifest_path": str(server.manifest_path),
-                   "images_dir": str(server.images_dir)}
-        print(canonical_json_dumps(startup) if machine else f"工作台已启动，请打开 {server.url}",
+        service = LauncherServer(host=options.host, port=options.port)
+        title = "启动器"
+    else:
+        from .studio_server import StudioServer
+
+        service = StudioServer(options.manifest_path, images_dir=options.images_dir, qc_hints=options.qc_hints,
+                               model_labels=options.model_labels, policy_path=options.policy_path,
+                               host=options.host, port=options.port)
+        title = "工作台"
+    with service as server:
+        startup = {"ok": True, "url": server.url, "host": server.server_address[0], "port": server.server_port}
+        if options.command == "studio":
+            startup.update(manifest_path=str(server.manifest_path), images_dir=str(server.images_dir))
+        print(canonical_json_dumps(startup) if machine else f"{title}已启动，请打开 {server.url}",
               flush=True)
         try:
             if options.open_browser:
@@ -248,8 +260,11 @@ def _summary(command, result):
         labels = (f"匹配预标 {result['imported_count']} 张，未匹配正样本 {result['unmatched_label_images']} 张，"
                   f"眼框归属待复核 {len(result['ambiguous_images'])} 张。"
                   if "imported_count" in result else "")
+        raw = f"RAW 提取 {result['raw_extracted_count']} 张。" if result.get("raw_extracted_count") else ""
+        if result.get("raw_warnings"):
+            raw += f"其中 {len(result['raw_warnings'])} 张为黑白预览，请复核。"
         return (f"入库 {result['ingested_count']} 张，拦截 {len(result['rejected'])} 张，"
-                f"跳过重复 {len(result['duplicates_skipped'])} 张。{labels}清单 {result['manifest_path']}")
+                f"跳过重复 {len(result['duplicates_skipped'])} 张。{raw}{labels}清单 {result['manifest_path']}")
     if command == "withdraw":
         return f"撤回 {result['removed_count']} 张，剩余 {result['remaining_count']} 张。"
     if command == "import":
@@ -280,8 +295,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             options = _parser().parse_args(argv)
             command = options.command
-            if command == "studio":
-                return _studio(options, machine)
+            if command in ("studio", "gui"):
+                return _serve(options, machine)
             result = _run(**vars(options))
             if command == "lint" and not result["ok"]:
                 error = SchemaValidationError(f"清单检查发现 {result['error_count']} 个错误。",

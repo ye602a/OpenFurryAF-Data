@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openfurryaf-data"
-version = "0.1.0"
+version = "0.1.1"
 description = "Platform-agnostic clean-room data spec, scrubbing, linting, anti-leakage splitting, and bucket-ratio audit toolkit for non-generative fursuit AF detection."
 readme = "README.md"
 requires-python = ">=3.10"

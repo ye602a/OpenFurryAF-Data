@@ -91,13 +91,25 @@ OpenFurryAF-Data/
 
 需要 Python 3.10+、Pillow 10+ 和 NumPy 1.24+（跨平台支持 Windows / macOS / Linux，已通过 Ubuntu + Windows 双平台 CI 验证）。示例假设素材已满足 `L1` 合作创作/知情授权口径（详见[授权明白纸](docs/02_consent_and_privacy.md)），原片和输出都在仓库外；请按实际授权和场景填写参数，每场使用独立的匿名场次号与输出目录。
 
-### 推荐方式：直接安装 `ofaf` 命令
+### 方式一：图形启动台（推荐给摄影师 / 非命令行用户）
+
+Windows 可直接双击仓库根目录 **`launch_studio.bat`**，或运行：
+
+```bash
+pip install .
+ofaf gui --open
+```
+
+启动台采用与工作台统一的暗房界面，支持弹窗选原片目录（含可选 RAW 最大内嵌高清图提取，`≥1280px` 硬门禁 + 自动转正去元数据）、一键脱敏入库并挂载最多 8 组外部模型预测结果进入标注页；顶部「设置」支持在 `兽装 Furry` 与 `Kiger` 预设间切换。
+
+### 方式二：命令行 `ofaf`（推荐给开发者 / AI Agent）
 
 ```bash
 pip install .
 ofaf ingest --input ../photos --out ../shoot_demo01 --shoot-id shoot_demo01 --consent L1_dual_consent --scene convention_indoor --json
 ofaf studio --manifest ../shoot_demo01/raw_manifest.jsonl
 ```
+（若目录内含 `.NEF/.ARW/.CR3/.RAF` 等 RAW 文件，可在 `ofaf ingest` 追加 `--include-raw`。）
 
 <details>
 <summary>免安装直接运行（PowerShell 备选）</summary>
@@ -114,7 +126,7 @@ python -O -m openfurryaf_data studio --manifest ../shoot_demo01/raw_manifest.jso
 
 - 按 **`·`**（`1` 左侧的反引号键，也支持 `~`）切换全部模型，**`1`** 切换人工标注，**`2–9`** 逐个切换最多 8 个对照层，含可选的质检提示。
 - `Q / W / E` 画全身、兽头、兽眼，`V` 选择，选中眼或头按 `Tab` 切换父头或全身主体。`M` 给路人打码，L2 无需打码时点“确认无清晰路人”。`R` 复位视图。`N` 打开难负例弹窗，弹窗内 `1–9、0` 用于选类。
-- `Enter` 通过并跳到下一张，`X` 退回废片，`?` 查看帮助。完成后点击“打包提交”生成本地场次包，再安全退出。也可以在保存后单独体检。
+- `Enter` 通过并跳到下一张，`X` 退回废片，`G` 切换脱敏缩略图网格总览，`?` 查看帮助。完成后点击“打包提交”生成本地场次包，再安全退出。也可以在保存后单独体检。
 
 ```bash
 ofaf lint --manifest ../shoot_demo01/raw_manifest.jsonl --images-dir ../shoot_demo01/images --strict-reviewed --json

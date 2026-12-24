@@ -31,7 +31,7 @@
   -webkit-font-smoothing:antialiased
 }
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
-body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:var(--top-bar-h) minmax(0,1fr);overflow:hidden;background:var(--canvas)}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:var(--top-bar-h) minmax(0,1fr);grid-template-columns:minmax(0,1fr);overflow:hidden;background:var(--canvas)}
 [hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
 button,select{background:transparent;border:1px solid transparent;border-radius:var(--r-md);cursor:pointer;padding:5px 9px;transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),opacity .16s var(--ease)}
@@ -97,6 +97,17 @@ aside,.stage{min-height:0;min-width:0}
 /* --- Center Full-Bleed Optical Stage + FPW UIKIT Liquid Glass Floating HUD --- */
 .stage{position:relative;overflow:hidden;background:var(--canvas)}
 #viewport{position:absolute;inset:0;overflow:hidden}
+#gridView{position:absolute;inset:0;z-index:15;background:var(--canvas);display:grid;grid-template-rows:auto minmax(0,1fr)}
+#gridView>.line{padding:8px 12px;background:var(--shell);border-bottom:1px solid var(--border)}
+#gridCards{overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:repeat(auto-fill, minmax(172px, 1fr));gap:10px;align-content:start;padding:12px}
+#gridCards button{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;text-align:left;min-width:0;background:var(--card);padding:5px 5px 8px;border:1px solid var(--border);border-radius:var(--r-lg)}
+#gridCards button:hover{background:var(--hover);border-color:var(--border-rim)}
+#gridCards button[aria-current=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+#gridCards img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#09090a;border-radius:var(--r-md);color:var(--dim)}
+#gridCards .line{padding:0 4px;font-size:11.5px;gap:4px}
+#gridCards .type{padding:2px 4px}
+#gridCards .unreviewed{background:var(--raised);color:var(--muted)}
+#gridCards .dot{flex:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none}
 #empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--dim);padding:20px;overflow-wrap:anywhere;z-index:5}
 .glass{
@@ -269,6 +280,15 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
   .dock button{padding:0 5px}
   #maskBar{max-height:22vh;overflow:auto}
 }
+#presetBadge{font-size:11px;line-height:1.5;padding:0 5px;border-radius:var(--r-sm);background:var(--accent-surface);color:var(--ink)}
+#settingsDialog{width:min(492px,94vw)}
+#settingsDialog .split{grid-template-columns:1fr 1fr}
+#settingsDialog .well{line-height:1.75;color:var(--muted)}
+#presetNegatives{color:var(--dim);font-size:12px}
+.well{background:var(--well);border:1px solid var(--border);border-radius:var(--r-md);padding:9px 11px;overflow-wrap:anywhere}
+#domainTip[data-preset=kiger]{white-space:normal;text-wrap:balance}
+#inspector .negRow .negLabel{white-space:normal;overflow-wrap:anywhere}
+#inspector .negRow{flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -289,9 +309,14 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
   <div id="manifest" class="ellipsis">读取清单…</div>
   <div id="metrics" class="flex grow"></div>
   <div class="actions">
+    <button id="gridToggle" aria-pressed="false" aria-controls="gridView" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>网格总览<kbd>G</kbd></button>
     <button id="lint" class="outline" disabled>全局体检</button>
     <button id="package" class="primary" disabled>打包提交</button>
     <button id="help" title="快捷键帮助 (?)"><span class="optional">快捷键帮助</span><kbd>?</kbd></button>
+    <button id="settings" aria-haspopup="dialog" aria-controls="settingsDialog" aria-label="设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.4 1.9 1.1 2.4-.7 2 3.4-1.8 1.7v2.2l1.8 1.7-2 3.4-2.4-.7-1.9 1.1L14 21h-4l-.6-2.4-1.9-1.1-2.4.7-2-3.4 1.8-1.7v-2.2L3.1 9.2l2-3.4 2.4.7 1.9-1.1z"/><circle cx="12" cy="12" r="3.2"/></svg>
+      设置<span id="presetBadge" hidden>Kiger</span>
+    </button>
     <button id="exit">安全退出</button>
   </div>
   <button class="mobile" id="showRight">属性</button>
@@ -310,13 +335,17 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
     </div>
   </aside>
   <section class="stage">
+    <section id="gridView" aria-label="网格总览" hidden>
+      <div class="line"><h2 id="gridCount"></h2><button class="outline" id="gridClose">返回单图 <kbd>Esc</kbd></button></div>
+      <div id="gridCards"></div>
+    </section>
     <div id="viewport">
       <canvas id="photo" tabindex="0" aria-label="图片标注画布"></canvas>
       <div id="empty">正在加载工作台…</div>
       <div id="toast" role="status" hidden></div>
     </div>
     <div class="stage-top">
-      <div class="tip glass">全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出&lt;30%不标 · 毛爪/玩偶禁标兽头</div>
+      <div id="domainTip" class="tip glass"></div>
       <div id="layers" class="glass" role="group" aria-label="人工标注与模型对照层显隐开关"></div>
     </div>
     <div class="stage-bottom">
@@ -348,15 +377,66 @@ code{display:block;user-select:all;white-space:normal;word-break:break-all;backg
   <div class="line"><h2 id="title"></h2><button id="close">关闭 <kbd>Esc</kbd></button></div>
   <div id="content" class="results"></div>
 </dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle">
+  <div class="line"><h2 id="settingsTitle">设置</h2><button id="settingsClose">关闭 <kbd>Esc</kbd></button></div>
+  <div class="results">
+    <h3 id="presetTitle">标注主题预设</h3>
+    <div class="split" role="group" aria-labelledby="presetTitle">
+      <button id="presetFurry" aria-pressed="true">兽装 Furry</button>
+      <button id="presetKiger" aria-pressed="false">Kiger</button>
+    </div>
+    <div id="presetInfo" class="well" aria-live="polite"><p id="presetClasses"></p><p id="presetNegatives"></p></div>
+  </div>
+</dialog>
 <script>
 "use strict";
-const token = new URLSearchParams(window.location.search).get("token");
+const query = new URLSearchParams(window.location.search);
+const token = query.get("token"), requestedPreset = query.get("preset");
 window.history.replaceState({}, "", window.location.pathname);
 
 const $ = id => document.getElementById(id);
+const presetKey = "ofaf_domain_preset";
+const kigerNegatives = {
+  human_or_cosplayer:{label:"真人 / 真人 Coser（禁混入）",desc:"漫展路人、彩色假发/头饰/天使翼 Coser"},
+  plush_or_mascot_doll:{label:"棉花娃娃 / 毛绒玩偶",desc:"二次元大头娃娃、怀中小玩偶、公仔"},
+  con_bg_or_anime_poster:{label:"痛包 / 二次元立牌 / 海报",desc:"展板、易拉宝、周边袋印刷动漫眼"},
+  sofa_indoor_clutter:{label:"手持云台 / 反光杂物 / 室内背景",desc:"手机镜头反光、道具饰品、室内杂物"},
+  fursuit_non_head_part:{label:"服饰蝴蝶结 / 无头壳局部空镜",desc:"发带、蝴蝶结、衣物局部（无头壳）"}
+};
+let preset = "furry";
+function storedPreset() {
+  try { return localStorage.getItem(presetKey)==="kiger" ? "kiger" : "furry"; }
+  catch { return "furry"; }
+}
+function negativeCopy(item) {
+  return preset==="kiger" ? kigerNegatives[item.id] || item : item;
+}
+function setPreset(value, persist=true) {
+  preset = value;
+  if (persist) {
+    try { localStorage.setItem(presetKey,preset); } catch { /* Restricted storage: keep the session choice. */ }
+  }
+  const kiger = preset==="kiger";
+  $("presetFurry").setAttribute("aria-pressed",String(!kiger));
+  $("presetKiger").setAttribute("aria-pressed",String(kiger));
+  $("presetBadge").hidden = !kiger;
+  $("presetInfo").hidden = kiger;
+  $("presetClasses").textContent = kiger
+    ? ""
+    : "全身从头顶包住兽头，残头 ≥12% 必标，兽眼露出 <30% 不标。";
+  $("presetNegatives").textContent = kiger
+    ? ""
+    : "排除真犬、玩偶和毛绒织物，毛爪和尾巴不标兽头。";
+  renderPreset(kiger);
+}
+$("presetFurry").onclick = () => setPreset("furry");
+$("presetKiger").onclick = () => setPreset("kiger");
+$("settingsClose").onclick = () => $("settingsDialog").close();
+
 const canvas = $("photo"), ctx = canvas.getContext("2d"), modal = $("modal");
-const names = {body:"全身主体（含头）", head:"兽头", eye:"兽眼"};
-const shortNames = {body:"全身", head:"头", eye:"眼"};
+let names, shortNames, tools;
+const furryTip = "全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出<30%不标 · 毛爪/玩偶禁标兽头";
+const kigerTip = "全身主体(Q) 须包含头壳 · 头壳(W) 含假发刘海完整轮廓 · 眼片(E) 仅标可见眼片（遮死不标） · 真人Coser/娃娃/立牌/表情嘴禁标眼片";
 const colors = {body:"#22c55e", head:"#38bdf8", eye:"#f59e0b", mask:"#f472b6", hint:"#a855f7"};
 const tags = {
   kemono:"日系", kig:"面具系", realistic:"写实", western_toony:"欧美卡通", dragon_avian_other:"龙鸟异形", mixed:"混合",
@@ -364,7 +444,7 @@ const tags = {
   action_motion:"运动", low_light_stage:"暗光舞台", multi_character_group:"多角色合照", closeup_portrait:"近景特写", distant_wide:"远景广角"
 };
 const flags = {t:["truncated","残头"], o:["occluded","遮挡"], b:["blurry","微糊"], s:["small","远小"]};
-const tools = [
+const dockTools = () => [
   ["select","选择","V","M5 3l14 10-7 1-4 6z"],
   ["body","全身","Q","M5 9V4h5m4 0h5v5m0 6v5h-5m-4 0H5v-5M9 8h6v8H9z"],
   ["head",names.head,"W","M4 4l6 4h4l6-4v11l-8 6-8-6zM9 13h.1m5.9 0h.1"],
@@ -552,6 +632,13 @@ function line(...items) {
   el.append(...items);
   return el;
 }
+// Translate built-in validation messages at display time. User hints and model names stay verbatim.
+function domainMessage(message) {
+  if (preset!=="kiger") return message;
+  return message.replaceAll("兽头","头壳").replaceAll("兽眼","眼片").replaceAll("父头","所属头壳")
+    .replaceAll("头框","头壳框").replaceAll("眼心","眼片中心").replaceAll("残头","截断")
+    .replace(/下有 (\d+) 只眼/,"下的眼片数为 $1").replaceAll(" 只。"," 片。");
+}
 function toast(message,cls="") {
   $("toast").className = cls;
   clearTimeout(toastTimer);
@@ -676,7 +763,7 @@ function review(status) {
       const errors = liveLint().errors;
       if (errors.length) {
         if (errors[0].ann_id!=null) selectBox(errors[0].ann_id);
-        return toast("暂不能通过 · "+errors[0].message,"warning");
+        return toast("暂不能通过 · "+domainMessage(errors[0].message),"warning");
       }
       if (!negative(rec) && !anns().length) return toast("请先画框，或按 N 选择困难负样本。","warning");
     }
@@ -746,7 +833,10 @@ function adjacent(direction) {
 }
 function go(i, aid=null) {
   if (i < 0) return toast("已到当前队列边界");
-  exclusive(() => activate(i,aid));
+  exclusive(() => {
+    if (gridOpen) setGrid(false);
+    activate(i,aid);
+  });
 }
 function activate(i, aid=null) {
   rec = state.records[i];
@@ -867,6 +957,59 @@ function renderMetrics() {
   $("metrics").firstChild.title = "已标正样本与困难负样本之和 / 图片总数";
 }
 // 筛选结果不变时只更新当前行，连续画框不重建整批队列。
+let gridOpen = false;
+function setGrid(open) {
+  gridOpen = open;
+  $("gridView").hidden = !open;
+  $("gridToggle").setAttribute("aria-pressed",String(open));
+  for (const el of [$("viewport"),$("inspector"),document.querySelector(".stage-top"),document.querySelector(".stage-bottom")])
+    el.inert = open;
+  $("showRight").disabled = open;
+  $("left").classList.remove("open");
+  $("inspector").classList.remove("open");
+  if (open) {
+    renderGrid(true);
+    $("gridClose").focus({preventScroll:true});
+  } else {
+    $("gridCards").replaceChildren();
+    canvas.focus({preventScroll:true});
+  }
+}
+function renderGrid(reveal) {
+  const list = document.createDocumentFragment();
+  let active;
+  $("gridCount").textContent = filters[filter]+" · "+queueRows.size+" 张";
+  for (const i of queueRows.keys()) {
+    const r = state.records[i], review = reviewOf(r);
+    const card = button(null,() => go(i));
+    card.title = r.image_id;
+    if (i===index) {
+      card.setAttribute("aria-current","true");
+      active = card;
+    }
+    const img = node("img");
+    img.loading = "lazy";
+    img.alt = "缩略图加载失败";
+    img.src = "/thumbs/"+encodeURIComponent(r.file_name)+"?token="+encodeURIComponent(token)+"&v="+encodeURIComponent(r.sha256);
+    const name = line(node("small",i+1),node("span",r.image_id,"grow ellipsis"));
+    if (l2(r) && !r.privacy_scrubbed && r.privacy_status!=="no_bystander") {
+      const dot = node("i",null,"dot warning");
+      dot.title = "L2 路人隐私待复核";
+      name.append(dot);
+      card.title += " · "+dot.title;
+    }
+    const counts = {body:0,head:0,eye:0};
+    for (const a of r.annotations) counts[a.category]++;
+    card.append(img,name,line(
+      node("span",review==="unreviewed"?"未审":reviews[review],"badge "+review),
+      node("span",negative(r)?"负":"正",negative(r)?"type neg":"type"),
+      node("small","B "+counts.body+" / H "+counts.head+" / E "+counts.eye)));
+    list.append(card);
+  }
+  if (!queueRows.size) list.append(node("p","当前筛选下没有图片","dim"));
+  $("gridCards").replaceChildren(list);
+  if (reveal) active?.scrollIntoView({block:"nearest"});
+}
 const queueRows = new Map();
 let renderedFilter = -1, activeRow;
 function queueRow(r,i) {
@@ -914,6 +1057,8 @@ function renderQueue(reveal) {
   activeRow = queueRows.get(index);
   activeRow?.setAttribute("aria-current","true");
   if (reveal) activeRow?.scrollIntoView({block:"nearest"});
+  $("gridToggle").disabled = !rec;
+  if (gridOpen) renderGrid(reveal);
 }
 function selectBox(id) {
   showHuman = true;
@@ -921,7 +1066,8 @@ function selectBox(id) {
   setTool("select");
 }
 function issue(row,cls,global=false) {
-  const message = typeof row==="string" ? row : row.message || row.code || "请检查标注";
+  const raw = typeof row==="string" ? row : row.message || row.code || "请检查标注";
+  const message = cls==="hint" ? raw : domainMessage(raw);
   const id = row.ann_id;
   const i = global ? state.records.findIndex(r => r.image_id===row.image_id) : index;
   const label = (global && row.image_id ? `${row.image_id} · ` : "") + (id!=null ? `#${id} ` : "") + message;
@@ -986,7 +1132,7 @@ function renderInspector() {
   if (issues.children.length===1) issues.append(node("p",!negative(rec) && !anns().length ? "未标注 · 按 Q、W、E 画框或按 N 分类" : "✓ 暂无告警", "small dim"));
   const sample = block("样本类型");
   const split = node("div",null,"split");
-  split.append(button("正样本（兽装）",() => {
+  split.append(button(preset==="kiger" ? "正样本（Kiger）" : "正样本（兽装）",() => {
     if (!negative(rec)) return;
     remember();
     rec.sample_type = "positive";
@@ -996,14 +1142,17 @@ function renderInspector() {
   sample.append(split);
   if (negative(rec)) {
     const cat = state.taxonomy.neg_categories.find(c => c.id===rec.neg_category);
-    sample.append(line(node("span",cat?.label || "未分类","pill hint"),keyed("N","切换 10 类卡片",chooseNegative,"outline")));
+    const row = line(node("span",cat ? negativeCopy(cat).label : "未分类","pill hint negLabel"),
+      keyed("N","切换 10 类卡片",chooseNegative,"outline"));
+    if (preset==="kiger") row.className += " negRow";
+    sample.append(row);
   }
   const a = current();
   if (a) {
     const props = block(`${names[a.category]} #${a.ann_id}`,node("small",`角色 #${a.instance_id}`));
     if (a.category==="eye") {
-      props.append(line(node("small",a.parent_ann_id ? `所属兽头 #${a.parent_ann_id}（角色 #${a.instance_id}）`:"未关联兽头"),
-        keyed("Tab","切父头",cycleParent,"outline")));
+      props.append(line(node("small",a.parent_ann_id ? `所属${names.head} #${a.parent_ann_id}（角色 #${a.instance_id}）`:"未关联"+names.head),
+        keyed("Tab",preset==="kiger" ? "切头壳" : "切父头",cycleParent,"outline")));
     } else if (a.category==="head") {
       props.append(line(node("small",a.parent_ann_id!=null ? `所属全身主体 #${a.parent_ann_id}` : "未关联全身主体"),
         keyed("Tab","切全身",cycleParent,"outline")));
@@ -1231,7 +1380,7 @@ function snap(a,isNew=true) {
   if (b[1]<edge) b[1]=0;
   if (b[2]>1-edge) b[2]=1;
   if (b[3]>1-edge) b[3]=1;
-  if (!a.truncated) toast(isNew ? "已贴边自动标记为残头" : "调整后兽头贴边，已自动标记为残头");
+  if (!a.truncated) toast(domainMessage(isNew ? "已贴边自动标记为残头" : "调整后兽头贴边，已自动标记为残头"));
   a.truncated = true;
 }
 function attach(a,parent) {
@@ -1281,7 +1430,7 @@ function organize() {
   const {head,eye} = adoptOrphans(null,remember);
   if (!head && !eye) return toast("没有可明确归属的孤框");
   changed();
-  toast(`已整理 ${head} 个兽头、${eye} 只兽眼`);
+  toast(preset==="kiger" ? `已整理头壳 ${head} 个、眼片 ${eye} 片` : `已整理 ${head} 个兽头、${eye} 只兽眼`);
 }
 function neckCrop(body,boxes=anns()) {
   const [x,top,u] = body.bbox_xyxy;
@@ -1313,11 +1462,12 @@ function finishEye(a,isNew) {
   }
   const eligible = heads.filter(h => available(h,a));
   if (hadParent && eligible.length>1)
-    return toast("眼框移出原父头且存在多个候选，请按 Tab 指定父头","warning");
+    return toast(preset==="kiger" ? "眼片移出原头壳且存在多个候选，请按 Tab 指定头壳" : "眼框移出原父头且存在多个候选，请按 Tab 指定父头","warning");
   if (!eligible.length)
-    return toast(heads.length ? "范围内的兽头都已达到兽眼上限" : "补画兽头后将自动归属这只兽眼");
+    return toast(heads.length ? domainMessage("范围内的兽头都已达到兽眼上限") :
+      preset==="kiger" ? "补画头壳后将自动关联当前眼片" : "补画兽头后将自动归属这只兽眼");
   attach(a,eligible[0]);
-  if (heads.length>1) toast("多头重叠，按 Tab 可切换兽眼归属");
+  if (heads.length>1) toast(preset==="kiger" ? "多个头壳重叠，按 Tab 可切换眼片归属" : "多头重叠，按 Tab 可切换兽眼归属");
 }
 function finishBox(a,isNew=true,initial=null) {
   snap(a,isNew);
@@ -1328,7 +1478,7 @@ function finishBox(a,isNew=true,initial=null) {
       const body = anns().find(b => b.category==="body" && b.ann_id===a.parent_ann_id);
       if (!body || !bodyMatches(body,a)) {
         attach(a,null);
-        toast("兽头已移离原全身主体，已解除旧关联");
+        toast(names.head+"已移离原全身主体，已解除旧关联");
       }
     }
     if (!isNew && a.category==="body") {
@@ -1337,9 +1487,9 @@ function finishBox(a,isNew=true,initial=null) {
       }
     }
     const {eye,head} = adoptOrphans(a,null,initial);
-    if (a.category==="body" && neckCrop(a)) toast("提示：全身主体 Body 建议从头顶完整包住兽头","warning");
-    else if (eye) toast(`已自动归属 ${eye} 只兽眼到当前兽头`);
-    else if (head) toast("已将兽头与所属兽眼归入全身主体");
+    if (a.category==="body" && neckCrop(a)) toast("提示：全身主体 Body 建议从头顶完整包住"+names.head,"warning");
+    else if (eye) toast(preset==="kiger" ? `已将 ${eye} 个眼片框归入当前头壳` : `已自动归属 ${eye} 只兽眼到当前兽头`);
+    else if (head) toast(`已将${names.head}与所属${names.eye}归入全身主体`);
   }
   changed();
 }
@@ -1366,19 +1516,19 @@ function cycleParent() {
     remember();
     attach(a,next);
     changed();
-    return toast(next ? `兽头 #${a.ann_id} 已关联全身主体 #${next.ann_id}` : `兽头 #${a.ann_id} 已设为独立兽头`);
+    return toast(next ? `${names.head} #${a.ann_id} 已关联全身主体 #${next.ann_id}` : `${names.head} #${a.ann_id} 已设为独立${names.head}`);
   }
-  if (a?.category!=="eye") return toast("请先选择兽眼或兽头框");
+  if (a?.category!=="eye") return toast(`请先选择${names.eye}或${names.head}框`);
   const heads = candidates(a.bbox_xyxy,"head");
-  if (!heads.length) return toast(`眼心不在任何兽头的 ${state.annotation_integrity.eye_in_head_expansion_ratio} 倍范围内，请检查框的位置`);
+  if (!heads.length) return toast(domainMessage(`眼心不在任何兽头的 ${state.annotation_integrity.eye_in_head_expansion_ratio} 倍范围内，请检查框的位置`));
   const start = heads.findIndex(h => h.ann_id===a.parent_ann_id)+1;
   const next = [...heads.slice(start),...heads.slice(0,start)].find(h => available(h,a));
-  if (!next) return toast("范围内的兽头都已达到兽眼上限");
-  if (next.ann_id===a.parent_ann_id && next.instance_id===a.instance_id) return toast("只有一个符合范围的兽头");
+  if (!next) return toast(domainMessage("范围内的兽头都已达到兽眼上限"));
+  if (next.ann_id===a.parent_ann_id && next.instance_id===a.instance_id) return toast("只有一个符合范围的"+names.head);
   remember();
   attach(a,next);
   changed();
-  toast(`兽眼 #${a.ann_id} 已关联兽头 #${next.ann_id}`);
+  toast(`${names.eye} #${a.ann_id} 已关联${names.head} #${next.ann_id}`);
 }
 function toggleFlag(flag) {
   const a = current();
@@ -1608,9 +1758,9 @@ function adoptModel(model) {
   setTool("select");
   changed();
   if (anns().some(a => a.category==="eye" && a.parent_ann_id==null))
-    return toast("待审核 · 有兽眼归属不明确，请选中后按 Tab 指定父头，Ctrl+Z 可撤销。","warning");
+    return toast(domainMessage("待审核 · 有兽眼归属不明确，请选中后按 Tab 指定父头，Ctrl+Z 可撤销。"),"warning");
   if (anns().some(a => a.category==="body") && anns().some(a => a.category==="head" && a.parent_ann_id==null))
-    return toast("待审核 · 存在未关联身体的兽头，请复核角色归属，Ctrl+Z 可撤销。","warning");
+    return toast(domainMessage("待审核 · 存在未关联身体的兽头，请复核角色归属，Ctrl+Z 可撤销。"),"warning");
   toast(`已采纳 ${model.name} 的 ${boxes.length} 个框 · 待审核，Ctrl+Z 可撤销`);
 }
 function setTool(next) {
@@ -1679,7 +1829,8 @@ function chooseNegative() {
   const grid = node("div",null,"grid");
   for (const c of state.taxonomy.neg_categories) {
     const card = button(null,() => classify(c),"outline",rec.neg_category===c.id);
-    card.append(node("kbd",c.key),node("b",c.label),node("small",c.desc));
+    const copy = negativeCopy(c);
+    card.append(node("kbd",c.key),node("b",copy.label),node("small",copy.desc));
     grid.append(card);
   }
   content.append(grid);
@@ -1696,7 +1847,7 @@ function classify(c) {
   changed();
   exclusive(() => {
     if (next>=0) activate(next);
-    toast(`已保存 · ${c.label}`+(next<0 ? "，已到队列末尾" : ""));
+    toast(`已保存 · ${negativeCopy(c).label}`+(next<0 ? "，已到队列末尾" : ""));
   });
 }
 function report(data) {
@@ -1746,11 +1897,12 @@ function help() {
     ["· / ~","全部模型显隐（数字 1 左侧的键），保留人工标注的显示状态"],
     ["1","人工标注显隐，包括当前编辑框与归属连线"],
     ["2–9","逐个切换模型对照层。采纳时替换本图标注，可撤销"],
+    ["G / Esc","切换网格总览 / 返回单图，沿用左侧队列筛选"],
     ["V","选择框（拖动框移动、拖空白处平移画布，拖四角缩放）"],
-    ["Q / W / E","绘制全身主体（含头）、兽头、兽眼。任意顺序均可，主体从头顶开始画"],
+    ["Q / W / E",`绘制${names.body}、${names.head}、${names.eye}。任意顺序均可，主体从头顶开始画`],
     ["M","开启或关闭路人打码。点击应用后写入脱敏副本，切换工具清空未应用区域"],
     ["N","打开难负例弹窗，按卡片上的数字选类，保存并跳下一张"],
-    ["Tab","选中兽眼切换父头，选中兽头切换全身主体或解除关联"],["T / O / B / S","边缘残头、遮挡、真实微糊、远景小目标"],
+    ["Tab",domainMessage("选中兽眼切换父头，选中兽头切换全身主体或解除关联")],["T / O / B / S",domainMessage("边缘残头、遮挡、真实微糊、远景小目标")],
     ["Del / Backspace","删除选中框"],["Ctrl+Z","撤销标注或隐私确认，最多 30 步。打码单独撤销"],
     ["Ctrl+S","立即保存本图"],["A / ←　D / →","上一张 / 下一张，切图自动保存"],
     ["Enter","通过并跳到下一张"],["X","退回废片并跳到下一张，打包时自动排除"],
@@ -1761,19 +1913,34 @@ function help() {
   content.append(grid);
 }
 const actions = {negative:chooseNegative,parent:cycleParent,delete:() => removeBox(selected),undo,reset:resetView};
-const toolTips = {select:"选择（拖空白处平移画布）",body:"全身主体（含头）",head:"兽头",eye:"兽眼",mask:"路人打码",negative:"困难负样本",parent:"切换归属",delete:"删除选中框",undo:"撤销标注",reset:"复位视图"};
-for (const [id,label,key,path] of tools) {
-  const el = button(label || null,actions[id] || (() => setTool(id)));
-  el.title = `${toolTips[id] || label} (${key})`;
-  if (path) el.prepend(icon(path));
-  el.prepend(node("kbd",key));
-  if (colors[id]) el.style.setProperty("--tool",colors[id]);
-  controls.set(id,el);
-  $("dock").append(el);
-}
+const toolTips = {select:"选择（拖空白处平移画布）",mask:"路人打码",negative:"困难负样本",parent:"切换归属",delete:"删除选中框",undo:"撤销标注",reset:"复位视图"};
 const zoomLabel = node("small","100%","pill");
 zoomLabel.id = "zoom";
-$("dock").append(zoomLabel);
+function renderPreset(kiger) {
+  names = kiger ? {body:"全身主体（含头壳）",head:"头壳",eye:"眼片"} : {body:"全身主体（含头）",head:"兽头",eye:"兽眼"};
+  shortNames = kiger ? {body:"全身",head:"头壳",eye:"眼片"} : {body:"全身",head:"头",eye:"眼"};
+  tags.kig = kiger ? "Kiger" : "面具系";
+  flags.t[1] = kiger ? "截断" : "残头";
+  $("domainTip").setAttribute("data-preset",preset);
+  $("domainTip").title = $("domainTip").textContent = kiger ? kigerTip : furryTip;
+  $("toast").hidden = true;
+  tools = dockTools();
+  controls.clear();
+  for (const [id,label,key,path] of tools) {
+    const el = button(label || null,actions[id] || (() => setTool(id)));
+    el.title = `${names[id] || toolTips[id] || label} (${key})`;
+    if (path) el.prepend(icon(path));
+    el.prepend(node("kbd",key));
+    if (colors[id]) el.style.setProperty("--tool",colors[id]);
+    controls.set(id,el);
+  }
+  $("dock").replaceChildren(...controls.values(),zoomLabel);
+  if (state) {
+    renderInspector();
+    updateTools();
+    paint();
+  }
+}
 function bind(id,action) {
   onClick($(id),action);
 }
@@ -1789,7 +1956,10 @@ bind("clear",() => {
   paint();
 });
 $("strength").oninput = () => { $("level").textContent = $("strength").value; };
+bind("gridToggle",() => setGrid(!gridOpen));
+bind("gridClose",() => setGrid(false));
 bind("help",help);
+bind("settings",() => $("settingsDialog").showModal());
 bind("close",() => modal.close());
 bind("lint",() => rec && exclusive(async () => report(await api("/api/lint",{strict_l2_scrubbed:false}))));
 function makePackage() {
@@ -1841,6 +2011,10 @@ window.addEventListener("keydown",e => {
     if (command && key==="z") e.preventDefault();
     return;
   }
+  if ($("settingsDialog").open) {
+    if (key==="escape") { e.preventDefault(); $("settingsDialog").close(); }
+    return;
+  }
   if (modal.open) {
     if (key==="escape") { e.preventDefault(); modal.close(); return; }
     if (modal.classList.contains("cards") && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1849,6 +2023,12 @@ window.addEventListener("keydown",e => {
     }
     return;
   }
+  if ((key==="g" && rec && !input && !command && !e.altKey && !drag) || (gridOpen && key==="escape")) {
+    e.preventDefault();
+    if (!e.repeat) setGrid(!gridOpen);
+    return;
+  }
+  if (gridOpen) return;
   if (key==="escape") {
     if (e.repeat) return;
     if (drag) {
@@ -1934,6 +2114,8 @@ window.addEventListener("beforeunload",e => {
     e.returnValue = "";
   }
 });
+if (requestedPreset==="kiger" || requestedPreset==="furry") setPreset(requestedPreset);
+else setPreset(storedPreset(),false);
 initLiquidGlass();
 start();
 </script>

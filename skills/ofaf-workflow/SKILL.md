@@ -25,6 +25,7 @@ description: Guide an AI Agent through the OpenFurryAF-Data local intake, privac
 ```text
 ofaf ingest --input <原图目录> --out <本地输出目录> --shoot-id <shoot_xxxxxxxx> --consent <L1_dual_consent|L2_public_scrubbed> --scene <场景标签> --max-edge 2048 --json
 ```
+（若用户提供的是 `.NEF / .ARW / .CR3 / .RAF` 等相机 RAW 目录，追加 `--include-raw` 提取最大内嵌高清预览并按主头转正、去元数据重编码；非命令行用户亦可直接使用 `ofaf gui --open` 或双击根目录 `launch_studio.bat`。）
 
 核对返回 JSON：
 - 若存在截断/损坏图片，清晰列出文件名并说明已拦截跳过；

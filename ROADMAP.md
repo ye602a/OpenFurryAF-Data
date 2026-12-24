@@ -1,6 +1,6 @@
 # OpenFurryAF-Data 项目进度与路线图
 
-> **更新日期**：2026-12-24 · **当前基线**：已正式发布 **`v0.1.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.1.0`），已合并 PR #1（`@fanhuahrg`）与 PR #2（多主体边界加固 + FPW UIKIT 暗房液态玻璃 HUD），Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
+> **更新日期**：2026-12-24 · **当前基线**：已正式发布 **`v0.1.1`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.1.1`），新增品牌中立 RAW 最大内嵌高清图入库、FPW UIKIT 本地启动台（`ofaf gui` / `launch_studio.bat`）、工作台 `G` 键缩略图网格总览与 `兽装 Furry / Kiger` 主题预设切换，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
 
 ---
 
@@ -22,7 +22,8 @@
 - [x] [AGENTS.md](AGENTS.md) & [skills/ofaf-workflow/SKILL.md](skills/ofaf-workflow/SKILL.md)：AI Agent 协作契约与一键引导技能
 
 ### 3. 100% 净室 CLI 工具箱（`openfurryaf_data` / `ofaf`）
-- [x] `ingest` / `withdraw`：坏图拦截、EXIF 物理转正、元数据全清、`2048px`（可配置 `1280–2560px`）等比缩放、强制 `L1/L2` 授权门禁、`--with-labels` 同步带标转正入库（YOLO/COCO/X-AnyLabeling）与按场次撤回
+- [x] `ingest` / `withdraw`：坏图拦截、EXIF 物理转正、元数据全清、`2048px`（可配置 `1280–2560px`）等比缩放、强制 `L1/L2` 授权门禁、`--include-raw` 提取 NEF/ARW/CR3/RAF 等最大内嵌高清预览（`≥1280px` 硬门禁 + 主头转正）、`--with-labels` 同步带标转正入库（YOLO/COCO/X-AnyLabeling）与按场次撤回
+- [x] `gui` / `launch_studio.bat`：本机 FPW UIKIT 图形启动台，支持原生弹窗选目录、自动识别 RAW、一键脱敏入库并挂载 1–8 组外部模型对照进入工作台，顶部「设置」支持 `兽装 Furry / Kiger` 预设切换
 - [x] `import`：兼容导入 `YOLO / COCO / X-AnyLabeling`，眼框归属不明时中止并交人工复核
 - [x] `lint`：全量 Schema/几何/`≤2` 眼/`1.15×` 父头/负样本零框/全身漏头非阻断提醒/`--render-qc` 抽样渲染
 - [x] `split-dedup`：精确去重、轻量视觉指纹与外部向量 SPI、可选收缩白化去偏、`union-find` 跨场次防泄漏、`--lock-eval` 评测集锁定与高频角色平滑降权

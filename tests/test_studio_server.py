@@ -153,6 +153,68 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(meta["Content-Type"], mime)
             self.assertEqual(raw, (self.images / path).read_bytes())
 
+    def test_thumbnails_use_current_scrubbed_image(self):
+        self.rows[0] = fixture(self.root, 1, ".png", (480, 640))
+        write_jsonl_atomic(self.manifest, self.rows)
+        path = "/thumbs/" + self.png.name
+        self.api(path, status=401, headers=[])
+        self.api(path, status=403, headers=self.auth + [("Host", "example.org")])
+        self.api("/thumbs/..%2Fsecret.png", status=400)
+        code, headers, raw = request(self.port, path + "?token=" + self.server.token)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Content-Type"], "image/jpeg")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        with Image.open(io.BytesIO(raw)) as thumb:
+            self.assertEqual((thumb.format, thumb.size), ("JPEG", (270, 360)))
+            self.assertFalse(thumb.getexif())
+        self.assertEqual(self.server._thumb_cache[(self.png.name, self.rows[0]["sha256"])], raw)
+        self.api("/api/image/blur", BLUR)
+        code, _, changed = request(self.port, path, headers=self.auth)
+        self.assertEqual(code, 200)
+        self.assertNotEqual(raw, changed)
+        self.api("/api/image/undo_blur", {"image_id": IMG})
+        self.assertEqual(request(self.port, path, headers=self.auth)[2], raw)
+        self.png.write_bytes(b"changed")
+        self.assertEqual(self.api(path, status=400)["error_code"], "IMAGE_CORRUPT")
+
+    def test_unscrubbed_external_batch_cannot_serve_images(self):
+        exif = Image.Exif()
+        exif[315] = "private-artist"
+        Image.new("RGB", (96, 128)).save(self.png, exif=exif)
+        self.rows[0]["sha256"] = digest(self.png.read_bytes())
+        write_jsonl_atomic(self.manifest, self.rows)
+        for prefix in ("/images/", "/thumbs/"):
+            result = self.api(prefix + self.png.name, status=400)
+            self.assertEqual(result["error_code"], "IMAGE_CORRUPT")
+            self.assertNotIn("private-artist", str(result))
+
+    def test_grid_follows_queue_and_selects_scrubbed_image(self):
+        self.rows[0]["consent_tier"] = "L2_public_scrubbed"
+        write_jsonl_atomic(self.manifest, self.rows)
+        self.run_ui("""
+  check.equal(key("g",$("strength")),false);
+  check.equal(gridOpen,false);
+  check.ok(key("G"));
+  const cards = () => $("gridCards").firstChild.children;
+  check.equal(cards().length,2);
+  check.match(cards()[0].title,/L2/);
+  check.equal(cards()[0].firstChild.loading,"lazy");
+  check.ok(cards()[0].firstChild.src.startsWith("/thumbs/img_0001.png?token="+token));
+  key("x");
+  check.equal(reviewOf(rec),"unreviewed");
+  check.ok(key("Escape"));
+  check.equal($("gridView").hidden,true);
+  $("gridToggle").onclick();
+  $("filters").children[6].onclick();
+  await ready(()=>filter===6 && picture);
+  check.equal(cards().length,1);
+  check.equal(cards()[0].title,"img_0002");
+  $("filters").children[0].onclick();
+  cards()[0].onclick();
+  await ready(()=>!gridOpen && index===0 && picture);
+  check.equal(rec.image_id,"img_0001");
+""")
+
     def test_all_ui_routes_have_live_handlers(self):
         routes = set(re.findall(r"/api/[a-zA-Z0-9_./-]+", ASSET.read_text(encoding="utf-8")))
         calls = {
@@ -184,7 +246,7 @@ class StudioTests(unittest.TestCase):
             self.api("/?token=" + self.server.token, status=404)
 
     @unittest.skipUnless(shutil.which("node"), "Node is optional")
-    def run_ui(self, actions, url=None):
+    def run_ui(self, actions, url=None, *, stored_preset=""):
         """Run the actual inline script with minimal DOM stand-ins and real HTTP requests."""
         node = shutil.which("node")
         if subprocess.check_output([node, "-p", "typeof fetch"], timeout=10).strip() != b"function":
@@ -193,6 +255,11 @@ class StudioTests(unittest.TestCase):
         dom = r"""
 const check = require("node:assert/strict"), location = new URL(process.env.STUDIO_URL);
 const listeners = {}, elements = new Map(), nativeFetch = global.fetch;
+const storage = new Map([["ofaf_domain_preset",process.env.STORED_PRESET]]);
+const localStorage = {
+  getItem(k){if(process.env.STORED_PRESET==="blocked") throw Error("restricted"); return storage.get(k);},
+  setItem(k,v){if(process.env.STORED_PRESET==="blocked") throw Error("restricted"); storage.set(k,v);}
+};
 const window = {location, matchMedia:()=>({matches:true}), addEventListener(k,f){listeners[k]=f;},
   history:{replaceState(a,b,path){check.equal(path,"/"); location.search="";}}};
 const fetch = (path,opts) => nativeFetch(new URL(path,location),opts).catch(error=>{
@@ -282,8 +349,85 @@ function checkFamily(boxes){
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
         result = subprocess.run([node, "-"], input=(dom + script + helpers + actions + finish).encode(),
-                                capture_output=True, env=dict(os.environ, STUDIO_URL=url or self.server.url), timeout=25)
+                                capture_output=True, timeout=25,
+                                env=dict(os.environ, STUDIO_URL=url or self.server.url, STORED_PRESET=stored_preset))
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_preset_url_auth_and_storage_priority(self):
+        query = "?token=" + self.server.token + "&preset=kiger"
+        self.assertEqual(request(self.port, "/" + query)[0], 200)
+        self.assertEqual(request(self.port, "/?preset=kiger")[0], 401)
+        self.assertEqual(request(self.port, "/?token=wrong&preset=kiger")[0], 401)
+        self.run_ui("""
+  check.equal(names.head,"头壳");
+  check.equal(shortNames.eye,"眼片");
+  check.equal(localStorage.getItem("ofaf_domain_preset"),"kiger");
+  check.ok(inspectorItem("正样本（Kiger）"));
+  check.ok(inspectorItem("Kiger"));
+  check.equal($("domainTip").textContent,"全身主体(Q) 须包含头壳 · 头壳(W) 含假发刘海完整轮廓 · 眼片(E) 仅标可见眼片（遮死不标） · 真人Coser/娃娃/立牌/表情嘴禁标眼片");
+""", self.server.url + "&preset=kiger", stored_preset="furry")
+        self.run_ui('check.equal(names.head,"头壳");', self.server.url + "&preset=unknown", stored_preset="kiger")
+        self.run_ui('check.equal(names.head,"兽头"); check.equal(localStorage.getItem("ofaf_domain_preset"),"furry");',
+                    self.server.url + "&preset=furry", stored_preset="kiger")
+        self.run_ui("""
+  check.equal(names.head,"兽头");
+  $("settings").onclick(); $("presetKiger").onclick(); $("settingsClose").onclick();
+  check.equal(names.eye,"眼片");
+""", stored_preset="blocked")
+
+    def test_live_domain_switch_preserves_drafts_and_schema(self):
+        self.run_ui("""
+  check.equal(preset,"furry");
+  check.ok($("presetBadge").hidden);
+  check.ok(inspectorItem("正样本（兽装）"));
+  check.ok(inspectorItem("面具系"));
+  check.equal($("domainTip").textContent,"全身主体(Q) 必须从头顶包住兽头 · 兽头(W) 残头≥12%必标 · 兽眼(E) 露出<30%不标 · 毛爪/玩偶禁标兽头");
+  key("e"); addBox("eye",[.3,.3,.5,.5]);
+  const original = JSON.stringify(rec);
+  $("settings").onclick(); check.ok($("settingsDialog").open);
+  key("n"); check.ok(!modal.open);
+  $("presetKiger").onclick();
+  check.equal(JSON.stringify(rec),original);
+  check.equal(tool,"eye"); check.ok(dirty);
+  check.equal(localStorage.getItem("ofaf_domain_preset"),"kiger");
+  check.ok(!$("presetBadge").hidden); check.ok($("presetInfo").hidden);
+  check.equal(controls.get("body").title,"全身主体（含头壳） (Q)");
+  check.equal(controls.get("head").textContent,"头壳");
+  check.equal(controls.get("eye").textContent,"眼片");
+  check.ok(inspectorItem("头壳 #1")); check.ok(inspectorItem("眼片 #2"));
+  check.equal(key("Escape"),true); check.ok(!$("settingsDialog").open);
+  check.equal(tool,"eye"); check.equal(current().ann_id,2);
+  cycleParent(); check.match($("toast").textContent,/头壳/);
+  inspectorItem("Kiger").onclick(); await flush();
+  check.equal(rec.sample_type,"positive");
+  check.deepEqual(rec.annotations.map(a=>a.category),["head","eye"]);
+  check.deepEqual(rec.style_tags,["kig"]);
+  check.ok(!("preset" in rec));
+  key("n");
+  const cards = ()=>$("content").children[1].children;
+  check.equal(cards().length,10);
+  check.deepEqual(cards().map(card=>card.children[1].textContent),[
+    "纯真狗","长毛蓬松犬","猫/熊/野生毛绒动物","真人与宠物合影","真人 / 真人 Coser（禁混入）",
+    "棉花娃娃 / 毛绒玩偶","毛毯/地毯/毛绒外套","手持云台 / 反光杂物 / 室内背景",
+    "痛包 / 二次元立牌 / 海报","服饰蝴蝶结 / 无头壳局部空镜"]);
+  check.equal(cards()[4].children[2].textContent,"漫展路人、彩色假发/头饰/天使翼 Coser");
+  key("Escape"); go(1); await ready(()=>index===1 && picture);
+  key("n"); key("5"); await ready(()=>!dirty && !modal.open);
+  check.ok(inspectorItem("真人 / 真人 Coser（禁混入）"));
+  check.match($("toast").textContent,/真人 Coser/);
+  $("settings").onclick(); $("presetFurry").onclick(); $("settingsClose").onclick();
+  check.equal(controls.get("head").textContent,"兽头");
+  check.ok(inspectorItem("真人/漫展路人/非兽装Coser"));
+  check.equal(localStorage.getItem("ofaf_domain_preset"),"furry");
+  key("n"); check.equal(cards()[4].children[1].textContent,"真人/漫展路人/非兽装Coser");
+  key("Escape");
+""")
+        first, second = read_jsonl(self.manifest)
+        self.assertEqual(first["style_tags"], ["kig"])
+        self.assertEqual([a["category"] for a in first["annotations"]], ["head", "eye"])
+        self.assertEqual((second["sample_type"], second["neg_category"]), ("hard_negative", "human_or_cosplayer"))
+        self.assertTrue(lint_manifest(self.manifest, images_dir=self.images)["ok"])
+        self.assertNotIn("kiger", self.manifest.read_text(encoding="utf-8").lower())
 
     def test_ui_interactions_against_loopback(self):
         self.rows[0].update(consent_tier="L2_public_scrubbed", review_status="draft_auto")

@@ -24,6 +24,10 @@ from .contracts import (
 from .errors import ConsentError, ImageIntegrityError, PathSafetyError, SchemaValidationError
 from .importers import apply_labels
 from .linter import require_valid_records, verify_container
+from .raw_preview import (
+    ALLOWED_RAW_MIN_EDGE_MAX, ALLOWED_RAW_MIN_EDGE_MIN, DEFAULT_RAW_MIN_LONG_EDGE,
+    RAW_EXTENSIONS, extract_raw_preview,
+)
 
 _EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
@@ -40,14 +44,33 @@ def _check_tags(name: str, tags: list[str], allowed: frozenset[str]) -> None:
         raise SchemaValidationError(f"{name} 必须是合法且无重复的标签列表。")
 
 
-def _scrub(path: Path, max_edge: int, quality: int) -> tuple[bytes, int, int, tuple[int, int], int]:
-    verify_container(path)
-    with Image.open(path) as original:
-        raw_size = original.size
-        raw_orient = original.getexif().get(274, 1)
-        orientation = raw_orient if type(raw_orient) is int and 1 <= raw_orient <= 8 else 1
-        original.load()
-        transposed = ImageOps.exif_transpose(original)
+def _scrub(
+    path: Path, max_edge: int, quality: int, *, raw_min_long_edge: int = DEFAULT_RAW_MIN_LONG_EDGE,
+) -> tuple[bytes, int, int, tuple[int, int], int, bool, bool]:
+    is_raw = path.suffix.lower() in RAW_EXTENSIONS
+    is_monochrome = False
+    if is_raw:
+        jpeg, raw_size, orientation, is_monochrome = extract_raw_preview(path, min_long_edge=raw_min_long_edge)
+        source = BytesIO(jpeg)
+    else:
+        verify_container(path)
+        source = path
+    with Image.open(source) as original:
+        if is_raw:
+            # Use the reconciled tag exactly once, including when only IFD0 supplied it.
+            method = {
+                2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
+                4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
+                6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+                8: Image.Transpose.ROTATE_90,
+            }.get(orientation)
+            transposed = original.transpose(method) if method is not None else original
+        else:
+            raw_size = original.size
+            raw_orient = original.getexif().get(274, 1)
+            orientation = raw_orient if type(raw_orient) is int and 1 <= raw_orient <= 8 else 1
+            original.load()
+            transposed = ImageOps.exif_transpose(original)
         if "A" in transposed.getbands() or "transparency" in transposed.info:
             rgba = transposed.convert("RGBA")
             rgb = Image.new("RGB", rgba.size, (128, 128, 128))
@@ -61,15 +84,16 @@ def _scrub(path: Path, max_edge: int, quality: int) -> tuple[bytes, int, int, tu
     rgb.info.clear()
     buf = BytesIO()
     rgb.save(buf, format="JPEG", quality=quality)
-    return buf.getvalue(), rgb.width, rgb.height, raw_size, orientation
+    return buf.getvalue(), rgb.width, rgb.height, raw_size, orientation, is_raw, is_monochrome
 
 
-def _candidates(root: Path) -> list[Path]:
+def _candidates(root: Path, *, include_raw: bool = False) -> list[Path]:
+    extensions = _EXTENSIONS | RAW_EXTENSIONS if include_raw else _EXTENSIONS
     paths = []
     for entry in root.rglob("*"):
-        if entry.is_symlink() or entry.suffix.lower() in _EXTENSIONS or entry.is_dir():
+        if entry.is_symlink() or entry.suffix.lower() in extensions or entry.is_dir():
             ensure_within_root(root, entry)
-        if entry.suffix.lower() in _EXTENSIONS and entry.is_file():
+        if entry.suffix.lower() in extensions and entry.is_file():
             paths.append(entry)
     return sorted(paths, key=lambda p: (p.as_posix().casefold(), p.as_posix()))
 
@@ -121,6 +145,7 @@ def ingest_shoot(
     with_labels_path: Path | None = None, label_format: str | None = None,
     classes_path: Path | None = None, label_source: str = "imported",
     labels_oriented_as: str = "transposed", strict_ambiguous: bool = False,
+    include_raw: bool = False, raw_min_long_edge: int = DEFAULT_RAW_MIN_LONG_EDGE,
 ) -> dict[str, Any]:
     """Stage a complete batch before publishing. No consent tier is inferred."""
     if not isinstance(consent_tier, str) or consent_tier not in ALLOWED_CONSENT_TIERS:
@@ -139,6 +164,11 @@ def ingest_shoot(
         raise SchemaValidationError("预标来源或方向无效。")
     if type(strict_ambiguous) is not bool:
         raise SchemaValidationError("strict_ambiguous 必须为布尔值。")
+    if type(include_raw) is not bool:
+        raise SchemaValidationError("include_raw 必须为布尔值。")
+    if (type(raw_min_long_edge) is not int
+            or not ALLOWED_RAW_MIN_EDGE_MIN <= raw_min_long_edge <= ALLOWED_RAW_MIN_EDGE_MAX):
+        raise SchemaValidationError("raw_min_long_edge 必须是 640 至 4096 的整数。")
     if type(max_edge) is not int or not ALLOWED_MAX_EDGE_MIN <= max_edge <= ALLOWED_MAX_EDGE_MAX:
         raise SchemaValidationError("max_edge 必须是 1280 至 2560 的整数。")
     if type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100:
@@ -171,8 +201,10 @@ def ingest_shoot(
         resolved = ensure_within_root(target, child)
         if resolved != child or resolved.is_relative_to(root):
             raise PathSafetyError("输出路径存在重定向或指向原片目录。")
-    paths = _candidates(root)
+    paths = _candidates(root, include_raw=include_raw)
     records, rejected, duplicates = [], [], []
+    raw_extracted_count = 0
+    raw_warnings = []
     originals, label_summary = {}, {}
     seen: dict[str, str] = {}
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -180,12 +212,17 @@ def ingest_shoot(
         stage = Path(tmp)
         for index, path in enumerate(paths, 1):
             try:
-                payload, width, height, raw_size, orientation = _scrub(path, max_edge, jpeg_quality)
-            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError,
+                payload, width, height, raw_size, orientation, is_raw, is_monochrome = _scrub(
+                    path, max_edge, jpeg_quality, raw_min_long_edge=raw_min_long_edge,
+                )
+            except (ImageIntegrityError, OSError, ValueError, SyntaxError, Image.DecompressionBombError,
                     EOFError, IndexError, TypeError, OverflowError, struct.error, zlib.error) as exc:
                 issue = {"source_index": index, "reason": type(exc).__name__}
+                if isinstance(exc, ImageIntegrityError):
+                    issue["message"] = exc.message
                 if strict_corrupt:
-                    raise ImageIntegrityError(f"第 {index} 张图片解码或尺寸检查失败。", details=issue) from exc
+                    message = issue.get("message", "解码或尺寸检查失败。")
+                    raise ImageIntegrityError(f"第 {index} 张图片{message}", details=issue) from exc
                 rejected.append(issue)
                 continue
             digest = compute_sha256_bytes(payload)
@@ -209,6 +246,13 @@ def ingest_shoot(
             if consent_ref_hash is not None:
                 record["consent_ref_hash"] = consent_ref_hash
             records.append(record)
+            if is_raw:
+                raw_extracted_count += 1
+                if is_monochrome:
+                    raw_warnings.append({
+                        "source_index": index, "image_id": image_id, "code": "RAW_MONOCHROME_PREVIEW",
+                        "message": "检测到灰度/黑白 RAW 内嵌预览，请确认是否误开黑白优化校准。",
+                    })
             if with_labels_path is not None:
                 if path.name in originals:
                     raise SchemaValidationError("同名原片不能共用一份预标，请分批入库。")
@@ -243,6 +287,7 @@ def ingest_shoot(
     return {
         "ok": True, **label_summary, "shoot_id": shoot_id, "consent_tier": consent_tier, "max_edge_px": max_edge,
         "ingested_count": len(records), "rejected": rejected, "duplicates_skipped": duplicates,
+        "raw_extracted_count": raw_extracted_count, "raw_warnings": raw_warnings,
         "manifest_path": str(manifest), "manifest_sha256": manifest_sha, "images_dir": str(images_dir),
     }
 

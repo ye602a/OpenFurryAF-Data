@@ -71,26 +71,27 @@ jobs:
           if crlf:
               raise SystemExit(f"CRLF line endings found: {crlf}")
 
-          # 3. Verify Studio UI is 100% offline, zero innerHTML, and valid JS syntax
-          html_path = root / "src" / "openfurryaf_data" / "assets" / "studio_ui.html"
-          html = html_path.read_text(encoding="utf-8")
-          ext_urls = re.findall(r"(?i)(?:src|href)\s*=\s*[\x22\x27]https?://", html)
-          if ext_urls:
-              raise SystemExit(f"External asset URLs forbidden in studio_ui.html: {ext_urls}")
-          if "innerHTML" in html:
-              raise SystemExit("innerHTML is forbidden in studio_ui.html")
+          # 3. Verify Studio & Launcher UIs are 100% offline, zero innerHTML, and valid JS syntax
+          for html_name in ("studio_ui.html", "launcher_ui.html"):
+              html_path = root / "src" / "openfurryaf_data" / "assets" / html_name
+              html = html_path.read_text(encoding="utf-8")
+              ext_urls = re.findall(r"(?i)(?:src|href)\s*=\s*[\x22\x27]https?://", html)
+              if ext_urls:
+                  raise SystemExit(f"External asset URLs forbidden in {html_name}: {ext_urls}")
+              if "innerHTML" in html:
+                  raise SystemExit(f"innerHTML is forbidden in {html_name}")
 
-          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
-          if not scripts:
-              raise SystemExit("No inline <script> found in studio_ui.html")
-          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
-              tf.write("\n".join(scripts))
-              js_path = pathlib.Path(tf.name)
-          try:
-              res = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
-              if res.returncode != 0:
-                  raise SystemExit(f"node --check failed:\n{res.stderr}")
-          finally:
-              js_path.unlink(missing_ok=True)
+              scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
+              if not scripts:
+                  raise SystemExit(f"No inline <script> found in {html_name}")
+              with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                  tf.write("\n".join(scripts))
+                  js_path = pathlib.Path(tf.name)
+              try:
+                  res = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
+                  if res.returncode != 0:
+                      raise SystemExit(f"node --check failed for {html_name}:\n{res.stderr}")
+              finally:
+                  js_path.unlink(missing_ok=True)
 
-          print(f"CI hygiene PASS: {len(py_files)} py files (0 bare assert), {len(text_files)} LF text files, studio_ui.html OK.")
+          print(f"CI hygiene PASS: {len(py_files)} py files (0 bare assert), {len(text_files)} LF text files, Studio & Launcher HTML OK.")

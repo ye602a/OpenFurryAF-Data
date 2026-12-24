@@ -7,6 +7,7 @@ import json
 import math
 import os
 import secrets
+import socket
 import tarfile
 import tempfile
 import threading
@@ -431,11 +432,32 @@ def _model_overlays(records, specs, hints, bounds):
     return models
 
 
-class StudioServer(ThreadingHTTPServer):
+# Fetch rejects these non-privileged ports even on loopback. Some Windows
+# ephemeral ranges overlap them, so ask the OS for another automatic port.
+_FETCH_BLOCKED_PORTS = frozenset({
+    1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
+
+
+class _LocalServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        requested = self.server_address
+        super().server_bind()
+        if requested[1] == 0:
+            while self.server_port in _FETCH_BLOCKED_PORTS:
+                self.socket.close()
+                self.socket = socket.socket(self.address_family, self.socket_type)
+                self.server_address = requested
+                super().server_bind()
+
+
+class StudioServer(_LocalServer):
     """One server, one token and one generation of undo per scrubbed image."""
 
     daemon_threads = False  # Join active writes before disposing the undo directory.
-    allow_reuse_address = False
 
     def __init__(self, manifest_path: Path, *, images_dir: Path | None = None,
                  qc_hints: Path | None = None, policy_path: Path | None = None,
@@ -465,6 +487,7 @@ class StudioServer(ThreadingHTTPServer):
         self.qc_hint_slot = self.overlays[-1]["slot"] if qc_hints is not None else None
         self.lock = threading.Lock()
         self.token = secrets.token_urlsafe(32)
+        self._thumb_cache = {}
         self.backups = {}
         self.backup_dir = tempfile.TemporaryDirectory(prefix="ofaf-undo-")
         try:
@@ -478,6 +501,7 @@ class StudioServer(ThreadingHTTPServer):
         super().server_close()
         self.backup_dir.cleanup()
         self.backups.clear()
+        self._thumb_cache.clear()
 
     def _records(self, *, validate_drafts=False):
         records = read_jsonl(self.manifest_path)
@@ -522,7 +546,33 @@ class StudioServer(ThreadingHTTPServer):
         raw = path.read_bytes()
         if compute_sha256_bytes(raw) != record.get("sha256"):
             raise ImageIntegrityError("图片校验值已改变，请先重新体检。")
+        # A matching hash alone does not prove that an externally supplied
+        # batch contains scrubbed images. Apply the same metadata gate as lint.
+        fmt = "PNG" if name.endswith(".png") else "JPEG"
+        try:
+            with Image.open(BytesIO(raw), formats=[fmt]) as image:
+                if (image.getexif() or getattr(image, "text", {}) or any(k in image.info for k in (
+                        "exif", "xmp", "XML:com.adobe.xmp", "photoshop", "icc_profile", "comment"))):
+                    raise ImageIntegrityError("图片仍含元数据，请先脱敏入库。")
+        except (OSError, SyntaxError, ValueError, EOFError) as exc:
+            raise ImageIntegrityError("图片无法读取或格式与清单不符。") from exc
         return raw
+
+    def thumbnail(self, name):
+        # Recheck path, membership and on-disk integrity even on a cache hit.
+        raw = self.image(name)
+        key = (name, compute_sha256_bytes(raw))
+        if key not in self._thumb_cache:
+            with Image.open(BytesIO(raw)) as source:
+                source.thumbnail((360, 360), Image.Resampling.LANCZOS)
+                image = source.convert("RGB")
+            image.info.clear()
+            output = BytesIO()
+            image.save(output, "JPEG", quality=78)
+            if len(self._thumb_cache) >= 512:
+                self._thumb_cache.pop(next(iter(self._thumb_cache)))
+            self._thumb_cache[key] = output.getvalue()
+        return self._thumb_cache[key]
 
     def edit(self, action, data, *, if_match=None):
         records = self._records()
@@ -651,8 +701,8 @@ def _unique_object(pairs):
     return obj
 
 
-class _Handler(BaseHTTPRequestHandler):
-    server: StudioServer
+class _LocalHandler(BaseHTTPRequestHandler):
+    """Shared loopback HTTP boundary. Subclasses expose only their own routes."""
     timeout = 10
 
     def log_message(self, *args):
@@ -668,8 +718,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if mime.startswith("text/html"):
-            self.send_header("Content-Security-Policy", _CSP)
+        self.send_header("Content-Security-Policy", _CSP)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(payload)
@@ -680,6 +729,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._body_read = True
         lengths = self.headers.get_all("Content-Length", [])
         if "Transfer-Encoding" in self.headers or len(lengths) != 1 or not lengths[0].isdecimal():
+            return
+        if len(lengths[0]) > 10:
             return
         length = int(lengths[0])
         if 0 < length <= 65536:
@@ -718,9 +769,10 @@ class _Handler(BaseHTTPRequestHandler):
             return (len(tokens) == 1 and tokens[0].isascii()
                     and hmac.compare_digest(self.server.token, tokens[0]))
 
-        if path == "/" or path.startswith("/images/"):
+        image = path.startswith(("/images/", "/thumbs/"))
+        if self.command == "GET" and (path == "/" or image):
             tokens = parse_qs(query, keep_blank_values=True, max_num_fields=16).get("token", [])
-            return matches(tokens) or (path.startswith("/images/") and matches(headers))
+            return matches(tokens) or (image and matches(headers))
         return matches(headers)
 
     def _body(self):
@@ -754,13 +806,39 @@ class _Handler(BaseHTTPRequestHandler):
         path = target.path
         if not self._authorized(path, target.query):
             return self._error(401, "UNAUTHORIZED", "会话令牌无效，请重新打开工作台链接。")
+        return self._route(path)
+
+    def do_GET(self):
+        try:
+            self._dispatch()
+        except OfaError as exc:
+            self._error(400, exc.error_code, exc.message)
+        except (ValueError, RecursionError, OverflowError, Image.DecompressionBombError):
+            self._error(400, "INVALID_REQUEST", "请求格式、大小或数值无效。")
+        except FileNotFoundError:
+            self._error(404, "NOT_FOUND", "找不到指定的文件。")
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except OSError:
+            self._error(500, "IO_ERROR", "文件操作失败，请检查图片、权限和磁盘空间。")
+
+    do_POST = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_GET
+
+
+class _Handler(_LocalHandler):
+    server: StudioServer
+
+    def _route(self, path):
+        server = self.server
         if self.command == "GET" and path == "/":
             return self._send(200, _UI.read_bytes(), "text/html; charset=utf-8")
-        if self.command == "GET" and path.startswith("/images/"):
-            name = unquote(path[len("/images/"):], errors="strict")
+        if self.command == "GET" and path.startswith(("/images/", "/thumbs/")):
+            name = unquote(path.split("/", 2)[2], errors="strict")
+            thumb = path.startswith("/thumbs/")
             with server.lock:
-                raw = server.image(name)
-            return self._send(200, raw, "image/png" if name.lower().endswith(".png") else "image/jpeg")
+                raw = server.thumbnail(name) if thumb else server.image(name)
+            mime = "image/png" if not thumb and name.lower().endswith(".png") else "image/jpeg"
+            return self._send(200, raw, mime)
         if self.command == "GET" and path == "/api/state":
             with server.lock:
                 result = server.state()
@@ -780,19 +858,3 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 status, result = 404, {"ok": False, "error_code": "NOT_FOUND", "message": "接口不存在。"}
         self._send(status, result)
-
-    def do_GET(self):
-        try:
-            self._dispatch()
-        except OfaError as exc:
-            self._error(400, exc.error_code, exc.message)
-        except (ValueError, RecursionError, OverflowError, Image.DecompressionBombError):
-            self._error(400, "INVALID_REQUEST", "请求格式、大小或数值无效。")
-        except FileNotFoundError:
-            self._error(404, "NOT_FOUND", "找不到指定的文件。")
-        except (ConnectionError, TimeoutError):
-            self.close_connection = True
-        except OSError:
-            self._error(500, "IO_ERROR", "文件操作失败，请检查图片、权限和磁盘空间。")
-
-    do_POST = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_GET
