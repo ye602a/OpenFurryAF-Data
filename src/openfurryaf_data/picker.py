@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import stat
 import sys
@@ -20,15 +21,40 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contracts import atomic_write_bytes, check_output_dir, ensure_within_root
+from .contracts import atomic_write_bytes, check_output_dir
 from .errors import ImageIntegrityError, PathSafetyError, SchemaValidationError
-from .ingest import _EXTENSIONS
+from .ingest import _EXTENSIONS, _selected_source
 from .raw_preview import RAW_EXTENSIONS, extract_fast_thumbnail
 
 _PICKER_SCAN_LIMIT = 100_000
 _MAX_CACHE_BYTES = 512 * 1024 * 1024  # 512 MiB local thumb cache cap
 _PRUNE_INTERVAL = 200
 _MAX_PAGE_SIZE = 200
+_CACHE_LOCK = threading.Lock()
+_cache_generation = 0
+
+
+def _cache_entries(root: Path):
+    """Only manage files created by _cache_file. Never recurse into unrelated folders."""
+    if not root.is_dir():
+        return
+    for shard in root.iterdir():
+        if not re.fullmatch("[0-9a-f]{2}", shard.name):
+            continue
+        try:
+            check_output_dir(shard)
+            for path in shard.iterdir():
+                if not re.fullmatch(shard.name + r"[0-9a-f]{38}\.jpg", path.name):
+                    continue
+                try:
+                    info = path.lstat()
+                except OSError:
+                    continue
+                if (stat.S_ISREG(info.st_mode)
+                        and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    yield path, info
+        except (OSError, PathSafetyError):
+            continue
 
 
 def default_thumb_cache_dir() -> Path:
@@ -65,8 +91,11 @@ class PickerSession:
         self.root = root.resolve()
         self.session_id = secrets.token_hex(8)
         self.include_raw = bool(include_raw)
-        self.cache_dir = (cache_dir or default_thumb_cache_dir()).resolve()
-        self._cache_lock = threading.Lock()
+        cache = cache_dir or default_thumb_cache_dir()
+        check_output_dir(cache)
+        self.cache_dir = cache.resolve()
+        if self.cache_dir.is_relative_to(self.root):
+            raise PathSafetyError("缩略图缓存目录不能位于原片目录内。")
         self._writes_since_prune = 0
         self.truncated = False
         self.items: list[_PickerItem] = []
@@ -114,6 +143,8 @@ class PickerSession:
                         if not is_raw and ext not in _EXTENSIONS:
                             continue
                         st = entry.stat(follow_symlinks=False)
+                        if getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                            continue
                         rel_path = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
                         raw_items.append((
                             rel_path, rel_dir, entry.name, Path(entry.path),
@@ -205,13 +236,20 @@ class PickerSession:
 
     def query_page(
         self, *, folder: str = "", include_subfolders: bool = True, kind: str = "all",
-        page: int = 1, page_size: int = 80,
+        page: int = 1, page_size: int = 80, filter_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         if type(page) is not int or page < 1:
             raise SchemaValidationError("page 必须为正整数。")
         if type(page_size) is not int or not 1 <= page_size <= _MAX_PAGE_SIZE:
             raise SchemaValidationError(f"page_size 必须在 1 至 {_MAX_PAGE_SIZE} 之间。")
         matched = self._filter_items(folder=folder, include_subfolders=include_subfolders, kind=kind)
+        if filter_ids is not None:
+            if not isinstance(filter_ids, list) or any(
+                type(i) is not int or not 0 <= i < len(self.items) for i in filter_ids
+            ):
+                raise SchemaValidationError("筛选编号无效，请重新扫描选片。")
+            allowed = set(filter_ids)
+            matched = [item for item in matched if item.item_id in allowed]
         total = len(matched)
         total_pages = max(1, (total + page_size - 1) // page_size)
         clamped_page = min(page, total_pages)
@@ -254,11 +292,18 @@ class PickerSession:
                 continue
             seen.add(raw_id)
             item = self.items[raw_id]
-            safe_path = ensure_within_root(self.root, item.abs_path)
-            if not safe_path.is_file():
-                raise PathSafetyError("部分已选原片已不存在，请重新扫描目录。")
-            resolved.append(safe_path)
+            resolved.append(self._source_path(item))
         return resolved
+
+    def _source_path(self, item: _PickerItem) -> Path:
+        path = _selected_source(self.root, item.abs_path)
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise PathSafetyError("原片已不可用，请重新扫描。") from exc
+        if (info.st_size, info.st_mtime_ns) != (item.size_bytes, item.mtime_ns):
+            raise PathSafetyError("原片已变更，请重新扫描后再选片。")
+        return path
 
     def _cache_file(self, item: _PickerItem, *, preview: bool) -> Path:
         bucket = "p1440" if preview else "t360"
@@ -272,11 +317,7 @@ class PickerSession:
             return
         entries: list[tuple[float, int, Path]] = []
         total_size = 0
-        for p in self.cache_dir.rglob("*.jpg"):
-            try:
-                st = p.stat()
-            except OSError:
-                continue
+        for p, st in _cache_entries(self.cache_dir):
             total_size += st.st_size
             entries.append((st.st_mtime, st.st_size, p))
         if total_size <= _MAX_CACHE_BYTES:
@@ -296,11 +337,17 @@ class PickerSession:
         if type(item_id) is not int or not 0 <= item_id < len(self.items):
             raise SchemaValidationError("缩略图编号无效。")
         item = self.items[item_id]
-        safe_path = ensure_within_root(self.root, item.abs_path)
+        safe_path = self._source_path(item)
         cache_path = self._cache_file(item, preview=preview)
-        if cache_path.is_file():
+        with _CACHE_LOCK:
+            generation = _cache_generation
+            check_output_dir(self.cache_dir)
+            check_output_dir(cache_path.parent)
+            if cache_path.is_symlink():
+                raise PathSafetyError("缩略图缓存不能为链接。")
             try:
-                return cache_path.read_bytes()
+                if cache_path.is_file():
+                    return cache_path.read_bytes()
             except OSError:
                 pass
         try:
@@ -311,8 +358,14 @@ class PickerSession:
             )
         except Exception as exc:
             raise ImageIntegrityError(f"无法生成缩略图：{item.name}") from exc
-        with self._cache_lock:
+        with _CACHE_LOCK:
+            if generation != _cache_generation:
+                return payload
             try:
+                check_output_dir(self.cache_dir)
+                check_output_dir(cache_path.parent)
+                if cache_path.is_file():
+                    return payload
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_bytes(cache_path, payload)
                 self._writes_since_prune += 1
@@ -325,13 +378,17 @@ class PickerSession:
 
 
 def clear_thumb_cache(cache_dir: Path | None = None) -> dict[str, Any]:
-    target = (cache_dir or default_thumb_cache_dir()).resolve()
+    global _cache_generation
+    target = cache_dir or default_thumb_cache_dir()
     removed = 0
     freed = 0
-    if target.is_dir():
-        for p in list(target.rglob("*.jpg")):
+    with _CACHE_LOCK:
+        check_output_dir(target)
+        target = target.resolve()
+        _cache_generation += 1
+        for p, info in _cache_entries(target):
             try:
-                sz = p.stat().st_size
+                sz = info.st_size
                 p.unlink()
                 removed += 1
                 freed += sz

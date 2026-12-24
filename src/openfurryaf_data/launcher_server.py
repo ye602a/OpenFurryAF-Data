@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .contracts import ALLOWED_CONSENT_TIERS, DEFAULT_MAX_EDGE, check_output_dir
 from .errors import ConsentError, ImageIntegrityError, OfaError, PathSafetyError, SchemaValidationError
-from .ingest import DEFAULT_WORKERS, MAX_WORKERS, _EXTENSIONS, ingest_shoot
+from .ingest import DEFAULT_WORKERS, MAX_WORKERS, _EXTENSIONS, _check_shoot_id, ingest_shoot
 from .picker import PickerSession, clear_thumb_cache
 from .raw_preview import DEFAULT_RAW_MIN_LONG_EDGE, RAW_EXTENSIONS
 from .studio_server import StudioServer, _LocalHandler, _LocalServer, _TAXONOMY, _fields, _flag
@@ -191,6 +191,7 @@ class LauncherServer(_LocalServer):
         }
         self._thumb_cache_dir = thumb_cache_dir
         self._picker: PickerSession | None = None
+        self._scan_serial = 0
         self._studio_server = self._studio_thread = None
         super().__init__((host, port), _Handler)
         self.url = f"http://{host}:{self.server_port}/?token={self.token}"
@@ -237,20 +238,25 @@ class LauncherServer(_LocalServer):
         _fields(data, {"path", "include_raw"})
         root = _path(data.get("path"))
         include_raw = _bool_opt(data, "include_raw", True)
+        with self._lock:
+            self._scan_serial += 1
+            serial = self._scan_serial
         session = PickerSession(root, cache_dir=self._thumb_cache_dir, include_raw=include_raw)
         with self._lock:
+            if serial != self._scan_serial:
+                raise SchemaValidationError("已有更新的选片扫描。")
             self._picker = session
         return session.summary()
 
     def _get_picker(self, session_id: str | None) -> PickerSession:
         with self._lock:
             session = self._picker
-        if session is None or (session_id is not None and session.session_id != session_id):
+        if session is None or session.session_id != session_id:
             raise SchemaValidationError("选片会话已过期，请重新打开原地选片。")
         return session
 
     def picker_page(self, data):
-        _fields(data, {"session_id", "folder", "include_subfolders", "kind", "page", "page_size"})
+        _fields(data, {"session_id", "folder", "include_subfolders", "kind", "page", "page_size", "filter_ids"})
         session = self._get_picker(data.get("session_id"))
         folder = data.get("folder", "")
         if not isinstance(folder, str) or ".." in folder.split("/"):
@@ -261,6 +267,7 @@ class LauncherServer(_LocalServer):
             kind=data.get("kind", "all"),
             page=data.get("page", 1),
             page_size=data.get("page_size", 80),
+            filter_ids=data.get("filter_ids"),
         )
 
     def picker_thumb(self, session_id: str, item_id: int, *, preview: bool) -> bytes:
@@ -278,9 +285,9 @@ class LauncherServer(_LocalServer):
             self._studio_thread = self._studio_server = None
 
     def _begin_shutdown(self):
-        self._cancel_event.set()
         with self._lock:
             self._closing = True
+            self._cancel_event.set()
             self._stop_studio()
 
     def server_close(self):
@@ -314,6 +321,8 @@ class LauncherServer(_LocalServer):
         with self._lock:
             if self._closing:
                 raise OfaError("启动器正在退出。")
+            if self._ingest_active:
+                raise OfaError("已有入库任务正在运行。", error_code="INGEST_BUSY")
             _fields(data, {"manifest_path", "path", "images_dir"} | _OVERLAY_FIELDS)
             if "manifest_path" in data and "path" in data:
                 raise SchemaValidationError("请只指定一个批次或清单路径。")
@@ -333,23 +342,15 @@ class LauncherServer(_LocalServer):
         auto_subdir = _bool_opt(data, "auto_subdir", False)
         overlays = _overlays(data)
         shoot_id = data.get("shoot_id")
+        _check_shoot_id(shoot_id)
         input_path = _path(data.get("input_dir"))
         target = _path(data.get("output_dir"))
         if auto_subdir:
-            if not isinstance(shoot_id, str) or not shoot_id:
-                raise SchemaValidationError("启用自动建子目录时请先填写匿名场次编号。")
+            check_output_dir(target)
             target = target / f"batch_{shoot_id}"
-        if target.exists() and (not target.is_dir() or any(target.iterdir())):
-            raise PathSafetyError(
-                "输出目录必须为新建目录或空目录；可勾选「自动在所选目录下新建 batch_<场次号> 子目录」，或直接打开已有批次。"
-            )
-
-        selected_files = None
-        if data.get("selected_item_ids") is not None:
-            session = self._get_picker(data.get("picker_session_id"))
-            if session.root != input_path.resolve():
-                raise SchemaValidationError("原片目录已变更，请重新打开原地选片确认勾选项。")
-            selected_files = session.resolve_selected_paths(data.get("selected_item_ids"))
+        ids = data.get("selected_item_ids")
+        if (ids is None) != (data.get("picker_session_id") is None):
+            raise SchemaValidationError("请同时提供选片会话和已选原片编号。")
 
         workers = data.get("workers")
         if workers is not None and (type(workers) is not int or not 1 <= workers <= MAX_WORKERS):
@@ -360,20 +361,35 @@ class LauncherServer(_LocalServer):
                 raise OfaError("启动器正在退出。")
             if self._ingest_active:
                 raise OfaError("已有入库任务正在运行，请等待完成或先取消。", error_code="INGEST_BUSY")
-            self._ingest_active = True
-            self._cancel_event.clear()
+            check_output_dir(target)
+            if target.exists() and any(target.iterdir()):
+                raise PathSafetyError(
+                    "输出目录必须为新建目录或空目录；可勾选「自动在所选目录下新建 batch_<场次号> 子目录」，或直接打开已有批次。"
+                )
+            with self._progress_lock:
+                self._ingest_active = True
+                self._cancel_event.clear()
+                self._progress = {
+                    "active": True, "done": 0, "total": len(ids) if isinstance(ids, list) else 0,
+                    "ingested": 0, "rejected": 0, "started_at": time.monotonic(), "cancelling": False,
+                }
 
-        with self._progress_lock:
-            self._progress = {
-                "active": True, "done": 0, "total": len(selected_files) if selected_files else 0,
-                "ingested": 0, "rejected": 0, "started_at": time.monotonic(), "cancelling": False,
-            }
+        def before_publish() -> None:
+            # Serialize the last cancellation request with the publication boundary.
+            with self._progress_lock:
+                self._progress["active"] = False
 
         def on_progress(done: int, total: int, ingested: int, rejected: int) -> None:
             with self._progress_lock:
                 self._progress.update(done=done, total=total, ingested=ingested, rejected=rejected)
 
         try:
+            selected_files = None
+            if ids is not None:
+                session = self._get_picker(data.get("picker_session_id"))
+                if session.root != input_path.resolve():
+                    raise SchemaValidationError("原片目录已变更，请重新打开原地选片确认勾选项。")
+                selected_files = session.resolve_selected_paths(ids)
             result = ingest_shoot(
                 input_path, target, shoot_id=shoot_id, consent_tier=tier,
                 scene_tags=data.get("scene_tags"), style_tags=data.get("style_tags"),
@@ -381,31 +397,29 @@ class LauncherServer(_LocalServer):
                 max_edge=data.get("max_edge", DEFAULT_MAX_EDGE), include_raw=_flag(data, "include_raw"),
                 raw_min_long_edge=data.get("raw_min_long_edge", DEFAULT_RAW_MIN_LONG_EDGE),
                 workers=workers, selected_files=selected_files,
-                progress_callback=on_progress, cancel_event=self._cancel_event,
+                progress_callback=on_progress, cancel_event=self._cancel_event, before_publish=before_publish,
                 with_labels_path=_path(data.get("with_labels_path"), optional=True),
                 label_format=data.get("label_format"),
                 classes_path=_path(data.get("classes_path"), optional=True),
                 labels_oriented_as=data.get("labels_oriented_as", "transposed"),
             )
+            response = {"ok": True, "ingest_result": result, "studio_url": None}
+            if launch:
+                with self._lock:
+                    if self._closing:
+                        raise OfaError("启动器正在退出。")
+                    try:
+                        response.update(self._start_studio(Path(result["manifest_path"]), Path(result["images_dir"]), overlays))
+                    except (OfaError, OSError, ValueError) as exc:
+                        reason = exc.message if isinstance(exc, OfaError) else "请检查文件与权限。"
+                        response.update(ok=False, error_code="STUDIO_OPEN_FAILED",
+                                        message=f"已入库，工作台启动失败。{reason} 请用「打开已有批次」重试。")
+            return response
         finally:
-            with self._progress_lock:
+            with self._lock, self._progress_lock:
                 self._progress["active"] = False
                 self._progress["cancelling"] = False
-            with self._lock:
                 self._ingest_active = False
-
-        response = {"ok": True, "ingest_result": result, "studio_url": None}
-        if launch:
-            with self._lock:
-                if self._closing:
-                    raise OfaError("启动器正在退出。")
-                try:
-                    response.update(self._start_studio(Path(result["manifest_path"]), Path(result["images_dir"]), overlays))
-                except (OfaError, OSError, ValueError) as exc:
-                    reason = exc.message if isinstance(exc, OfaError) else "请检查文件与权限。"
-                    response.update(ok=False, error_code="STUDIO_OPEN_FAILED",
-                                    message=f"已入库，工作台启动失败。{reason} 请用「打开已有批次」重试。")
-        return response
 
 
 class _Handler(_LocalHandler):
@@ -422,7 +436,7 @@ class _Handler(_LocalHandler):
             preview = path.startswith("/thumbs/preview/")
             tail = path[len("/thumbs/preview/" if preview else "/thumbs/picker/"):]
             parts = tail.split("/")
-            if len(parts) != 2 or not parts[1].isdigit():
+            if len(parts) != 2 or len(parts[1]) > 6 or not parts[1].isascii() or not parts[1].isdigit():
                 return self._error(404, "NOT_FOUND", "缩略图路径无效。")
             try:
                 jpg = self.server.picker_thumb(parts[0], int(parts[1]), preview=preview)

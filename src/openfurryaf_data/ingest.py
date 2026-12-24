@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import struct
 import tempfile
 import threading
@@ -100,6 +101,26 @@ def _scrub(
     return buf.getvalue(), rgb.width, rgb.height, raw_size, orientation, is_raw, is_monochrome
 
 
+def _selected_source(root: Path, candidate: Path) -> Path:
+    """Keep explicitly selected originals subject to the same no-link rule as the picker."""
+    try:
+        rel = candidate.relative_to(root)
+        if ".." in rel.parts or not rel.parts:
+            raise ValueError
+        current = root
+        for part in rel.parts:
+            current /= part
+            info = current.lstat()
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise PathSafetyError("选定原片路径不能包含链接或重解析点。")
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError
+        return ensure_within_root(root, candidate)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise PathSafetyError("选定的原片必须是原片目录中的普通文件。") from exc
+
+
 def _candidates(
     root: Path, *, include_raw: bool = False, selected_files: list[Path] | None = None,
 ) -> list[Path]:
@@ -113,9 +134,7 @@ def _candidates(
             candidate = Path(raw_entry)
             if not candidate.is_absolute():
                 candidate = root / candidate
-            resolved = ensure_within_root(root, candidate)
-            if not resolved.is_file():
-                raise PathSafetyError("选定的原片文件不存在或不是普通文件。")
+            resolved = _selected_source(root, candidate)
             if resolved.suffix.lower() not in extensions:
                 raise SchemaValidationError(
                     "选定文件中包含未启用的格式（如 RAW 文件请先勾选开启 RAW 提取）。"
@@ -199,6 +218,7 @@ def ingest_shoot(
     workers: int | None = None, selected_files: list[Path] | None = None,
     progress_callback: Callable[[int, int, int, int], None] | None = None,
     cancel_event: threading.Event | None = None,
+    before_publish: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Stage a complete batch before publishing. No consent tier is inferred."""
     if not isinstance(consent_tier, str) or consent_tier not in ALLOWED_CONSENT_TIERS:
@@ -250,6 +270,7 @@ def ingest_shoot(
     elif neg_category is not None:
         raise SchemaValidationError("正样本不能指定 neg_category。")
 
+    check_output_dir(Path(input_dir))
     check_output_dir(Path(output_dir))
     root, target = Path(input_dir).resolve(), Path(output_dir).resolve()
     if not root.is_dir() or target.is_relative_to(root) or root.is_relative_to(target):
@@ -271,10 +292,13 @@ def ingest_shoot(
     if progress_callback is not None:
         progress_callback(0, total, 0, 0)
 
-    def _consume_result(index: int, path: Path, outcome: Any, exc: Exception | None, stage: Path) -> None:
-        nonlocal raw_extracted_count
+    def check_cancelled() -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise OfaError("入库已取消。", error_code="INGEST_CANCELLED")
+
+    def _consume_result(index: int, path: Path, outcome: Any, exc: Exception | None, stage: Path) -> None:
+        nonlocal raw_extracted_count
+        check_cancelled()
         if exc is not None:
             if isinstance(exc, OfaError) and exc.error_code == "INGEST_CANCELLED":
                 raise exc
@@ -341,33 +365,28 @@ def ingest_shoot(
             with ThreadPoolExecutor(max_workers=min(effective_workers, total)) as pool:
                 pending_futs: list[Future] = []
                 submit_iter = iter(enumerate(paths, 1))
-                for _ in range(window):
-                    index, path = next(submit_iter)
-                    pending_futs.append(
-                        pool.submit(_scrub_one, index, path, max_edge, jpeg_quality, raw_min_long_edge, cancel_event)
-                    )
-                while pending_futs:
-                    fut = pending_futs.pop(0)
-                    idx, p, outcome, exc = fut.result()
-                    if cancel_event is None or not cancel_event.is_set():
-                        try:
-                            n_idx, n_path = next(submit_iter)
-                            pending_futs.append(
-                                pool.submit(_scrub_one, n_idx, n_path, max_edge, jpeg_quality,
-                                            raw_min_long_edge, cancel_event)
-                            )
-                        except StopIteration:
-                            pass
-                    try:
-                        _consume_result(idx, p, outcome, exc, stage)
-                    except BaseException:
-                        for remaining in pending_futs:
-                            remaining.cancel()
-                        raise
-                    processed += 1
-                    if progress_callback is not None:
-                        progress_callback(processed, total, len(records), len(rejected))
+                def submit_next() -> None:
+                    check_cancelled()
+                    item = next(submit_iter, None)
+                    if item is not None:
+                        pending_futs.append(pool.submit(
+                            _scrub_one, *item, max_edge, jpeg_quality, raw_min_long_edge, cancel_event,
+                        ))
 
+                try:
+                    for _ in range(window):
+                        submit_next()
+                    while pending_futs:
+                        _consume_result(*pending_futs.pop(0).result(), stage)
+                        processed += 1
+                        if progress_callback is not None:
+                            progress_callback(processed, total, len(records), len(rejected))
+                        submit_next()
+                finally:
+                    for remaining in pending_futs:
+                        remaining.cancel()
+
+        check_cancelled()
         if not records:
             raise ImageIntegrityError("没有可用图片。", details={"rejected": rejected})
         if with_labels_path is not None:
@@ -387,6 +406,9 @@ def ingest_shoot(
         sums[manifest.name] = manifest_sha
         atomic_write_text_lf(stage / "SHA256SUMS", "".join(f"{sums[k]}  {k}\n" for k in sorted(sums)))
         image_paths = [f"images/{rec['file_name']}" for rec in records]
+        if before_publish is not None:
+            before_publish()
+        check_cancelled()
         _publish_batch(stage, target, [*image_paths, "SHA256SUMS", manifest.name])
 
     return {

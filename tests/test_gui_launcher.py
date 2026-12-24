@@ -10,6 +10,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -18,7 +20,8 @@ from PIL import Image
 
 from openfurryaf_data.cli import main
 from openfurryaf_data.contracts import ALLOWED_CONSENT_TIERS, ALLOWED_SCENE_TAGS, ALLOWED_STYLE_TAGS
-from openfurryaf_data.errors import ConsentError, PathSafetyError
+from openfurryaf_data.errors import ConsentError, OfaError, PathSafetyError, SchemaValidationError
+from openfurryaf_data.picker import PickerSession, clear_thumb_cache
 from openfurryaf_data.launcher_server import LauncherServer
 from openfurryaf_data.raw_preview import RAW_EXTENSIONS
 try:
@@ -281,7 +284,7 @@ class LauncherTests(unittest.TestCase):
         dom = r"""
 const check = require("node:assert/strict"), location = new URL(process.env.LAUNCHER_URL);
 const history = {replaceState(){location.search="";}}, launched = [];
-const window = {open(url){launched.push(url);},addEventListener(){}}, confirm = ()=>true;
+const listeners={}, window = {open(url){launched.push(url);},addEventListener(k,h){listeners[k]=h;}}, confirm = ()=>true;
 const fetch = (path,opts)=>global.fetch(new URL(path,location),opts);
 const storage = new Map();
 const localStorage = {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
@@ -291,6 +294,7 @@ class Element {
   getAttribute(k){return this[k];}
   removeAttribute(k){delete this[k];}
   append(...els){this.children.push(...els);}
+  replaceChildren(...els){this.children=els;}
   querySelectorAll(){return this.children.filter(el=>el["aria-pressed"]==="true");}
   checkValidity(){return true;}
   showModal(){this.open=true;}
@@ -298,7 +302,7 @@ class Element {
   addEventListener(){}
 }
 const elements = new Map(), document = {
-  createElement:()=>new Element(),querySelectorAll:()=>[],
+  createDocumentFragment:()=>new Element(),createElement:()=>new Element(),querySelectorAll:()=>[],
   getElementById(id){if(!elements.has(id)) elements.set(id,new Element()); return elements.get(id);}
 };
 for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],["sample",["positive","hard_negative"]]]){
@@ -341,6 +345,41 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
   $("outputDir").value=process.env.OUTPUT_DIR;
   $("shootId").value="shoot_demo01"; $("maxEdge").value="2048"; $("orientation").value="transposed";
   check.equal(missing(),"");
+  $("pickerSubfolders").checked=true; $("lightbox").hidden=true;
+  await $("openPicker").onclick();
+  check.equal(pickerPageData.total,1);
+  for (const target of [{tagName:"INPUT"},{tagName:"TEXTAREA"},{tagName:"SELECT"},{isContentEditable:true}]) {
+    listeners.keydown({key:"p",target,preventDefault(){check.fail("typing intercepted");}});
+  }
+  listeners.keydown({key:"p",target:{},ctrlKey:true,preventDefault(){check.fail("shortcut intercepted");}});
+  check.equal(pickerMarks.size,0);
+  const originalApi=api;
+  const queued=[];
+  api=(_,body)=>new Promise(resolve=>queued.push({resolve,body}));
+  const first=loadPickerPage();
+  pickerMarks.set(0,"maybe");
+  pickerFilterMode="maybe";
+  const second=loadPickerPage();
+  check.deepEqual(queued[1].body.filter_ids,[0]);
+  queued[1].resolve({session_id:pickerSession.session_id,page:1,total_pages:1,total:1,items:[{id:0,name:"a"}],matched_ids:[0]});
+  await second;
+  queued[0].resolve({session_id:pickerSession.session_id,page:2,total:99});
+  await first;
+  check.equal(pickerPageData.total,1);
+  api=originalApi;
+  await $("pickerSelectAll").onclick();
+  check.equal(pickerPageData.total,0);
+  check.ok($("pickerNext").disabled && $("pickerPrev").disabled);
+  check.deepEqual(pickerKeepIds(),[0]);
+  $("pickerConfirm").onclick();
+  check.deepEqual(payload().selected_item_ids,[0]);
+  await $("openPicker").onclick();
+  check.deepEqual(pickerKeepIds(),[0]);
+  $("pickerClose").onclick();
+  api=async()=>({cancelling:false});
+  await $("cancelRun").onclick();
+  check.equal($("cancelRun").disabled,false);
+  api=originalApi;
   async function openAndVerify(){
     const count=launched.length;
     await $("run").onclick();
@@ -449,3 +488,102 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
         st = self.api("ingest-status")
         self.assertFalse(st["active"])
         self.assertFalse(self.api("ingest-cancel", {})["cancelling"])
+
+    def test_marks_filtered_across_16000_items_before_paging(self):
+        sub = self.source / "day" / "sub"
+        sub.mkdir(parents=True)
+        (sub / "one.nef").touch()
+        session = PickerSession(self.source, cache_dir=self.root / "cache")
+        self.assertEqual([f["total_count"] for f in session.folders], [2, 1, 1])
+        raw = next(item for item in session.items if item.is_raw)
+        session.items = [replace(raw, item_id=i) for i in range(16000)]
+        self.server._picker = session
+        ids = [*range(81), 15999]
+        query = dict(session_id=session.session_id, folder="day", filter_ids=ids, page=3, page_size=80)
+        page = self.api("picker/page", query)
+        self.assertEqual((page["total"], page["total_pages"], page["page"]), (82, 2, 2))
+        self.assertEqual([i["id"] for i in page["items"]], [80, 15999])
+        self.assertEqual(page["matched_ids"], ids)
+        for override in (dict(filter_ids=[]), dict(kind="standard"), dict(include_subfolders=False)):
+            self.assertEqual(self.api("picker/page", query | override)["total"], 0)
+        for override in (dict(filter_ids=[True]), dict(filter_ids=[16000]), dict(session_id=None)):
+            self.api("picker/page", query | override, 400)
+
+    def test_cache_prune_clear_and_stale_sources(self):
+        cache = self.root / "thumbs"
+        session = PickerSession(self.source, cache_dir=cache)
+        other = PickerSession(self.source, cache_dir=cache)
+        album = cache / "aa"
+        album.mkdir(parents=True)
+        unrelated = [cache / "original.jpg", album / "extra.jpg", album / ("b" * 40 + ".jpg")]
+        for path in unrelated:
+            path.write_bytes(b"preserved")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            thumbs = list(pool.map(lambda i: (session if i % 2 else other).get_thumbnail_bytes(0), range(12)))
+        self.assertEqual(len(set(thumbs)), 1)
+        self.assertEqual(clear_thumb_cache(cache)["removed_files"], 1)
+        with patch("openfurryaf_data.picker._PRUNE_INTERVAL", 1), patch("openfurryaf_data.picker._MAX_CACHE_BYTES", 1):
+            session.get_thumbnail_bytes(0)
+        self.assertEqual(clear_thumb_cache(cache)["removed_files"], 0)
+        for path in unrelated:
+            self.assertEqual(path.read_bytes(), b"preserved")
+        with patch("openfurryaf_data.picker.extract_fast_thumbnail",
+                   side_effect=lambda *a, **kw: clear_thumb_cache(cache) and thumbs[0]):
+            other.get_thumbnail_bytes(0)
+        self.assertEqual(clear_thumb_cache(cache)["removed_files"], 0)
+        session.items[0].abs_path.write_bytes(b"changed")
+        with self.assertRaises(PathSafetyError):
+            session.resolve_selected_paths([0])
+        with self.assertRaises(PathSafetyError):
+            session.get_thumbnail_bytes(0)
+
+    def test_launcher_cancel_busy_recovery_and_picker_validation(self):
+        indexed = self.api("picker/index", {"path": str(self.source)})
+        sid = indexed["session_id"]
+        self.assertEqual(request(self.port, f"/thumbs/preview/{sid}/0")[0], 401)
+        self.assertEqual(request(self.port, f"/thumbs/preview/{sid}/9999999", headers=self.auth)[0], 404)
+        for bad in ({"auto_subdir": True, "shoot_id": "invalid"}, {"selected_item_ids": [0]},
+                    {"picker_session_id": sid}, {"picker_session_id": "stale", "selected_item_ids": [0]}):
+            self.api("ingest-and-open", self.data | bad, 400)
+        started = threading.Event()
+
+        def paused(*args, **kw):
+            started.set()
+            if not kw["cancel_event"].wait(5):
+                raise AssertionError("missing cancel")
+            raise OfaError("cancel", error_code="INGEST_CANCELLED")
+
+        with patch("openfurryaf_data.launcher_server.ingest_shoot", side_effect=paused), ThreadPoolExecutor(1) as pool:
+            run = pool.submit(self.server.open_batch, self.data, ingest=True)
+            self.assertTrue(started.wait(5))
+            for ingest in (True, False):
+                with self.assertRaises(OfaError) as busy:
+                    self.server.open_batch(self.data, ingest=ingest)
+                self.assertEqual(busy.exception.error_code, "INGEST_BUSY")
+            self.assertTrue(self.api("ingest-cancel", {})["cancelling"])
+            with self.assertRaises(OfaError):
+                run.result(timeout=5)
+        self.assertFalse(self.server.ingest_status()["active"])
+        self.assertFalse(self.batch.exists())
+        self.api("ingest-and-open", self.data | {"open_studio": False})
+
+    def test_slow_index_does_not_replace_newer_picker(self):
+        first_started = threading.Event()
+        resume = threading.Event()
+
+        def scan(root, **options):
+            if options["include_raw"]:
+                first_started.set()
+                if not resume.wait(5):
+                    raise AssertionError("new scan timed out")
+            return PickerSession(root, **options)
+
+        params = {"path": str(self.source)}
+        with patch("openfurryaf_data.launcher_server.PickerSession", side_effect=scan), ThreadPoolExecutor(1) as pool:
+            slow = pool.submit(self.server.picker_index, params)
+            self.assertTrue(first_started.wait(5))
+            latest = self.server.picker_index(params | {"include_raw": False})
+            resume.set()
+            with self.assertRaises(SchemaValidationError):
+                slow.result(timeout=5)
+        self.assertEqual(self.server.picker_page({"session_id": latest["session_id"]})["total"], 1)

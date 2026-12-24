@@ -171,7 +171,14 @@ def embed_watermark_image(
     bits = _encode_payload_bits(watermark_id)
     perm = _keyed_block_indices(secret_key)
 
-    rgb = image.convert("RGB")
+    if min(image.size) <= 0:
+        raise ImageIntegrityError("水印图片尺寸无效。")
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        rgb = Image.new("RGB", rgba.size, (128, 128, 128))
+        rgb.paste(rgba, mask=rgba.getchannel("A"))
+    else:
+        rgb = image.convert("RGB")
     orig_rgb_np = np.asarray(rgb, dtype=np.uint8)
     ycbcr = rgb.convert("YCbCr")
     y_ch, cb_ch, cr_ch = ycbcr.split()

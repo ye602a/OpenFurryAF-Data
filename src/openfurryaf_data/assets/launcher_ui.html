@@ -467,6 +467,7 @@ const value = id => $(id).value.trim();
 const rows = () => Array.from($("models").children);
 const selected = id => Array.from($(id).querySelectorAll('[aria-pressed="true"]'), b=>b.dataset.value);
 let cfg, existing = false, busy = false, active = null, serial = 0, autoOutput = "";
+let pickerRequest = 0, pickerIndexRequest = 0, progressRun = 0;
 let pickerSession = null, pickerMarks = new Map(), pickerAppliedIds = null;
 let pickerFolder = "", pickerFilterMode = "all", pickerPageNum = 1, pickerPageData = null, pickerFocusIdx = 0;
 let progressTimer = null;
@@ -501,7 +502,12 @@ function updateOutputPreview() {
 function clearPickerSelection(resetSession=false) {
   pickerAppliedIds = null;
   if (resetSession) {
+    ++pickerRequest;
+    ++pickerIndexRequest;
+    pickerPageData = null;
     pickerSession = null;
+    $("pickerTree").replaceChildren();
+    $("lightbox").hidden = true;
     pickerMarks.clear();
   }
   $("pickChip").hidden = true;
@@ -800,6 +806,7 @@ function lock(locked) {
   $("run").disabled = locked || !!missing();
 }
 function stopProgressPoll() {
+  ++progressRun;
   if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
   $("progressWrap").hidden = true;
   $("cancelRun").hidden = true;
@@ -808,13 +815,14 @@ function stopProgressPoll() {
 function startProgressPoll() {
   stopProgressPoll();
   $("progressWrap").hidden = false;
+  const run = progressRun;
   $("cancelRun").hidden = false;
   if ($("progressFill").style) $("progressFill").style.width = "0%";
   $("progressText").textContent = "准备开始…";
   progressTimer = setInterval(async () => {
     try {
       const st = await api("ingest-status");
-      if (!st.active) return;
+      if (run!==progressRun || !st.active) return;
       const pct = st.total ? Math.min(100,Math.round(st.done*100/st.total)) : 0;
       if ($("progressFill").style) $("progressFill").style.width = pct+"%";
       const speed = st.rate_per_sec>0 ? ` · ${st.rate_per_sec} 张/秒` : "";
@@ -824,11 +832,18 @@ function startProgressPoll() {
   }, 280);
 }
 $("cancelRun").onclick = async () => {
+  const run = progressRun;
   $("cancelRun").disabled = true;
   try {
     const res = await api("ingest-cancel",{});
+    if (run!==progressRun) return;
+    $("cancelRun").disabled = res.cancelling;
     status(res.message || "正在取消入库…","warning");
-  } catch (e) { status(e.message,"warning"); }
+  } catch (e) {
+    if (run!==progressRun) return;
+    $("cancelRun").disabled = false;
+    status(e.message,"warning");
+  }
 };
 $("run").onclick = async () => {
   if (busy || missing()) return;
@@ -922,11 +937,16 @@ function renderPickerTree() {
   }
   box.replaceChildren(frag);
 }
+function filteringMarks() {
+  return ["keep","maybe","reject"].includes(pickerFilterMode);
+}
 function visiblePickerItems() {
-  if (!pickerPageData) return [];
-  const items = pickerPageData.items || [];
-  if (pickerFilterMode==="all" || pickerFilterMode==="raw") return items;
-  return items.filter(it => pickerMarks.get(it.id)===pickerFilterMode);
+  return pickerPageData?.items || [];
+}
+function refreshMarks() {
+  if (filteringMarks()) return loadPickerPage(pickerFocusIdx);
+  renderPickerGrid();
+  if (!$("lightbox").hidden) updateLightbox();
 }
 function stateLabel(st) {
   return st==="keep" ? "✓ 要" : st==="maybe" ? "? 待定" : st==="reject" ? "✕ 不要" : "";
@@ -934,9 +954,15 @@ function stateLabel(st) {
 function renderPickerGrid() {
   const grid = $("pickerGrid");
   const items = visiblePickerItems();
+  if (!pickerPageData) return;
+  $("pickerPageInfo").textContent = '第 '+pickerPageData.page+' / '+pickerPageData.total_pages+' 页（符合条件 '+pickerPageData.total+' 张）';
+  $("pickerPrev").disabled = pickerPageData.page<=1;
+  $("pickerNext").disabled = pickerPageData.page>=pickerPageData.total_pages;
+  renderPickerTree();
+  updatePickerHeader();
   if (!items.length) {
+    $("lightbox").hidden = true;
     grid.replaceChildren(node("p","当前筛选条件下没有图片。","dim"));
-    updatePickerHeader();
     return;
   }
   pickerFocusIdx = Math.max(0,Math.min(pickerFocusIdx,items.length-1));
@@ -959,32 +985,41 @@ function renderPickerGrid() {
       const cur = pickerMarks.get(it.id);
       if (cur==="keep") pickerMarks.delete(it.id);
       else pickerMarks.set(it.id,"keep");
-      renderPickerGrid();
+      return refreshMarks();
     };
     card.ondblclick = () => { pickerFocusIdx = idx; openLightbox(); };
     frag.append(card);
   });
   grid.replaceChildren(frag);
-  $("pickerPageInfo").textContent = `第 ${pickerPageData.page} / ${pickerPageData.total_pages} 页（本目录 ${pickerPageData.total} 张）`;
-  $("pickerPrev").disabled = pickerPageData.page<=1;
-  $("pickerNext").disabled = pickerPageData.page>=pickerPageData.total_pages;
-  renderPickerTree();
-  updatePickerHeader();
 }
-async function loadPickerPage() {
+async function loadPickerPage(focus=0) {
   if (!pickerSession) return;
+  const request = ++pickerRequest;
   const kind = pickerFilterMode==="raw" ? "raw" : "all";
-  pickerPageData = await api("picker/page",{
-    session_id:pickerSession.session_id,
-    folder:pickerFolder,
-    include_subfolders:!!$("pickerSubfolders").checked,
-    kind,
-    page:pickerPageNum,
-    page_size:80,
-  });
-  pickerFocusIdx = 0;
-  renderPickerTree();
-  renderPickerGrid();
+  const filter_ids = filteringMarks()
+    ? Array.from(pickerMarks).filter(([,mark]) => mark===pickerFilterMode).map(([id]) => id)
+    : undefined;
+  pickerPageData = null;
+  $("pickerGrid").replaceChildren(node("p","正在加载…","dim"));
+  $("pickerPrev").disabled = $("pickerNext").disabled = true;
+  $("pickerConfirm").disabled = true;
+  try {
+    const page = await api("picker/page",{
+      session_id:pickerSession.session_id, folder:pickerFolder,
+      include_subfolders:!!$("pickerSubfolders").checked, kind, filter_ids,
+      page:pickerPageNum, page_size:80,
+    });
+    if (request!==pickerRequest || page.session_id!==pickerSession?.session_id) return;
+    pickerPageData = page;
+    pickerPageNum = page.page;
+    pickerFocusIdx = focus;
+    renderPickerGrid();
+    if (!$("lightbox").hidden) updateLightbox();
+  } catch (e) {
+    if (request!==pickerRequest) return;
+    $("lightbox").hidden = true;
+    $("pickerGrid").replaceChildren(node("p",e.message,"error"));
+  }
 }
 function markFocused(stateValue, advance=true) {
   const items = visiblePickerItems();
@@ -993,9 +1028,8 @@ function markFocused(stateValue, advance=true) {
   if (!it) return;
   if (stateValue) pickerMarks.set(it.id,stateValue);
   else pickerMarks.delete(it.id);
-  if (advance && pickerFocusIdx<items.length-1) pickerFocusIdx++;
-  renderPickerGrid();
-  if (!$("lightbox").hidden) updateLightbox();
+  if (advance && (!filteringMarks() || stateValue===pickerFilterMode) && pickerFocusIdx<items.length-1) pickerFocusIdx++;
+  return refreshMarks();
 }
 function updateLightbox() {
   const items = visiblePickerItems();
@@ -1013,13 +1047,19 @@ function openLightbox() {
 $("openPicker").onclick = async () => {
   const src = value("inputDir");
   if (!src) return;
+  const request = ++pickerIndexRequest;
+  $("pickerConfirm").disabled = true;
   $("pickerStats").textContent = "正在原地建索引（不复制原片）…";
   $("pickerGrid").replaceChildren(node("p","正在扫描目录结构，请稍候…","dim"));
   $("pickerDialog").showModal();
   try {
-    if (!pickerSession || pickerSession.root_input!==src || pickerSession.include_raw!==$("includeRaw").checked) {
+    if (!pickerSession || pickerSession.root_input!==src) {
       const res = await api("picker/index",{path:src,include_raw:true});
-      pickerSession = {...res, root_input:src, include_raw:true};
+      if (request!==pickerIndexRequest || value("inputDir")!==src) return;
+      pickerSession = {...res, root_input:src};
+      pickerAppliedIds = null;
+      pickerFilterMode = "all";
+      choose("pickerFilter",$("pickerFilter").children[0]);
       pickerMarks.clear();
       pickerFolder = "";
       pickerPageNum = 1;
@@ -1027,10 +1067,16 @@ $("openPicker").onclick = async () => {
     }
     await loadPickerPage();
   } catch (e) {
+    if (request!==pickerIndexRequest) return;
     $("pickerGrid").replaceChildren(node("p",e.message,"error"));
   }
 };
-$("pickerClose").onclick = () => { $("lightbox").hidden = true; $("pickerDialog").close(); };
+$("pickerDialog").onclose = () => {
+  ++pickerRequest;
+  ++pickerIndexRequest;
+  $("lightbox").hidden = true;
+};
+$("pickerClose").onclick = () => $("pickerDialog").close();
 $("pickerSubfolders").onchange = () => { pickerPageNum = 1; loadPickerPage(); };
 $("pickerPrev").onclick = () => { if (pickerPageNum>1) { pickerPageNum--; loadPickerPage(); } };
 $("pickerNext").onclick = () => { if (pickerPageData && pickerPageNum<pickerPageData.total_pages) { pickerPageNum++; loadPickerPage(); } };
@@ -1045,7 +1091,7 @@ for (const b of $("pickerFilter").children) {
 $("pickerSelectAll").onclick = () => {
   if (!pickerPageData) return;
   for (const id of pickerPageData.matched_ids) pickerMarks.set(id,"keep");
-  renderPickerGrid();
+  return refreshMarks();
 };
 $("pickerInvert").onclick = () => {
   if (!pickerPageData) return;
@@ -1053,12 +1099,12 @@ $("pickerInvert").onclick = () => {
     if (pickerMarks.get(id)==="keep") pickerMarks.delete(id);
     else pickerMarks.set(id,"keep");
   }
-  renderPickerGrid();
+  return refreshMarks();
 };
 $("pickerClearFolder").onclick = () => {
   if (!pickerPageData) return;
   for (const id of pickerPageData.matched_ids) pickerMarks.delete(id);
-  renderPickerGrid();
+  return refreshMarks();
 };
 $("pickerClearCache").onclick = async () => {
   try {
@@ -1082,7 +1128,8 @@ $("lbPrev").onclick = () => { if (pickerFocusIdx>0) { pickerFocusIdx--; renderPi
 $("lbNext").onclick = () => { const n = visiblePickerItems().length; if (pickerFocusIdx<n-1) { pickerFocusIdx++; renderPickerGrid(); updateLightbox(); } };
 $("lbClose").onclick = () => { $("lightbox").hidden = true; };
 window.addEventListener("keydown",e => {
-  if (!$("pickerDialog").open) return;
+  if (!$("pickerDialog").open || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+      e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
   const k = e.key.toLowerCase();
   if (k==="escape") {
     if (!$("lightbox").hidden) { e.preventDefault(); $("lightbox").hidden = true; }

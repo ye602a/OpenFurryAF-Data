@@ -1574,6 +1574,27 @@ function checkFamily(boxes){
   const headSpot=screen([.38,.70],v);
   check.equal(hit([.38,.70],headSpot,v)?.ann_id,2);
 
+  const duplicate={...e1,ann_id:6};
+  rec.annotations.push(duplicate);
+  selected=3;
+  check.equal(hit([.23,.31],eyeCenter,v)?.ann_id,3);
+  selected=1;
+  check.equal(hit([.23,.31],eyeCenter,v)?.ann_id,6);
+  rec.annotations.pop();
+  check.equal(resolveDropParent(2,4),null);
+  check.equal(reparentLayer(2,4),false);
+  check.equal(h1.parent_ann_id,1);
+  rec.annotations.push({...e1,ann_id:7,parent_ann_id:5},{...e1,ann_id:8,parent_ann_id:5});
+  check.equal(resolveDropParent(3,5),null);
+  check.equal(reparentLayer(3,5),false);
+  rec.annotations.splice(-2);
+  check.equal(bodyHeadWarnings([{...b1,instance_id:null},{...h1,parent_ann_id:null,instance_id:null}])[0].code,
+              "BODY_HEAD_UNLINKED");
+  check.deepEqual(bodyHeadWarnings([b1,{...h1,ann_id:0,parent_ann_id:null,instance_id:5}]),[]);
+  setPreset("kiger");
+  check.ok(inspectorItem("像 PS 图层一样，按住拖动头壳或眼片到目标父图层上即可修改归属。"));
+  setPreset("furry");
+
   // 2. Selected box inspector clearly explains optional flags.
   selectBox(3);
   check.ok(inspectorItem("特殊情况标记（可选）"));
@@ -1623,6 +1644,8 @@ function checkFamily(boxes){
   const head5Row=findNode($("inspector"),n=>n.draggable===true && treeHas(n,"兽头 #5"));
   check.ok(eyeRow && head5Row);
   const dt={setData(){},getData(){return "3";}};
+  head5Row.ondrop({dataTransfer:dt,preventDefault(){}});
+  check.equal(e1.parent_ann_id,2);
   eyeRow.ondragstart({dataTransfer:dt});
   let prevented=false;
   head5Row.ondragover({dataTransfer:dt,preventDefault(){prevented=true;}});

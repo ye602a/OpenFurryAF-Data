@@ -44,6 +44,8 @@ _SCAN_END = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")
 _TIFF_MAGIC = {b"II*\0", b"MM\0*", b"IIRO", b"IIRS", b"II\x55\0"}
 _TIFF_TAGS = {0x0112, 0x014A, 0x8769, 0x0201, 0x0202, 0x0111, 0x0117}
 _Preview = tuple[bytes, tuple[int, int], int, bool]
+_JPEG_ERRORS = (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning,
+                EOFError, IndexError, TypeError, OverflowError, struct.error)
 
 
 def _read_exact_at(stream, offset: int, length: int, file_size: int) -> bytes:
@@ -191,16 +193,12 @@ def _probe_jpeg_candidate(
                 return None
             tag = image.getexif().get(274)
             effective = tag if type(tag) is int and 2 <= tag <= 8 else orientation
-            if check_monochrome:
-                # DCT 1/8 draft decode validates entropy stream & monochrome in ~2ms instead of full 45MP decode.
-                image.draft("RGB", (512, 512))
-                image.load()
-                mono = _monochrome(image)
-            else:
-                mono = False
+            # A valid header and EOI marker alone do not guarantee a decodable JPEG.
+            image.draft("RGB", (512, 512) if check_monochrome else (1, 1))
+            image.load()
+            mono = _monochrome(image) if check_monochrome else False
             return jpeg, size, effective, mono
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning,
-            EOFError, IndexError, TypeError, OverflowError, struct.error):
+    except _JPEG_ERRORS:
         return None
 
 
@@ -218,8 +216,7 @@ def _best_preview(
                         or (Image.MAX_IMAGE_PIXELS is not None and area > Image.MAX_IMAGE_PIXELS)):
                     continue
                 sized.append((area, jpeg))
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning,
-                EOFError, IndexError, TypeError, OverflowError, struct.error):
+        except _JPEG_ERRORS:
             continue
     sized.sort(key=lambda item: item[0], reverse=True)
     for _, jpeg in sized:
@@ -293,9 +290,8 @@ def _extract_raw_impl(
                     # Fallback scan for unindexed MakerNote previews (e.g. when IFD only holds <=1600px preview).
                     data = _read_full_raw(stream, size)
                     candidates = list(ifd_jpegs)
-                    seen_spans = set(offsets.keys())
                     for s, e in _scan(data):
-                        if s not in seen_spans:
+                        if e > offsets.get(s, 0):
                             candidates.append(data[s:e])
                     preview = _best_preview(candidates, orientation, min_long_edge,
                                             check_monochrome=check_monochrome)
@@ -317,7 +313,7 @@ def extract_raw_preview(
 def extract_raw_preview_unchecked_mono(
     path: Path, *, min_long_edge: int = DEFAULT_RAW_MIN_LONG_EDGE,
 ) -> tuple[bytes, tuple[int, int], int]:
-    """Fast path for ingest _scrub: avoids decoding JPEG twice (caller checks monochrome after single decode)."""
+    """Validate with a reduced draft. Ingest checks monochrome on the final resized pixels."""
     jpeg, raw_size, orientation, _ = _extract_raw_impl(path, min_long_edge=min_long_edge, check_monochrome=False)
     return jpeg, raw_size, orientation
 
@@ -330,6 +326,37 @@ def _apply_orientation(image: Image.Image, orientation: int) -> Image.Image:
         8: Image.Transpose.ROTATE_90,
     }.get(orientation)
     return image.transpose(method) if method is not None else image
+
+
+def _raw_thumbnail(jpegs: list[bytes], orientation: int, max_edge: int, quality: int) -> bytes | None:
+    candidates = []
+    for jpeg in jpegs:
+        try:
+            with Image.open(BytesIO(jpeg), formats=["JPEG"]) as probe:
+                if Image.MAX_IMAGE_PIXELS is not None and probe.width * probe.height > Image.MAX_IMAGE_PIXELS:
+                    continue
+                edge = max(probe.size)
+                candidates.append((edge if edge >= max_edge else -edge, jpeg))
+        except _JPEG_ERRORS:
+            continue
+    # Smallest sufficient candidate first, then progressively smaller alternatives.
+    candidates.sort(key=lambda row: (row[0] < 0, row[0]))
+    for _, jpeg in candidates:
+        try:
+            with Image.open(BytesIO(jpeg), formats=["JPEG"]) as img:
+                tag = img.getexif().get(274)
+                effective = tag if type(tag) is int and 2 <= tag <= 8 else orientation
+                img.draft("RGB", (max_edge * 2, max_edge * 2))
+                img.load()
+                rgb = _apply_orientation(img, effective).convert("RGB")
+                rgb.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
+                rgb.info.clear()
+                buf = BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality)
+                return buf.getvalue()
+        except _JPEG_ERRORS:
+            continue
+    return None
 
 
 def extract_fast_thumbnail(path: Path, *, max_edge: int = 360, quality: int = 78) -> bytes:
@@ -378,36 +405,15 @@ def extract_fast_thumbnail(path: Path, *, max_edge: int = 360, quality: int = 78
             if head4 in _TIFF_MAGIC:
                 orientation, offsets = _tiff_previews_stream(stream, size)
                 jpegs = _read_bounded_jpegs(stream, offsets, size)
-            if not jpegs:
-                # Bounded prefix scan first for CR3 / MakerNote previews (avoids reading 60MB sensor data).
-                prefix = _read_exact_at(stream, 0, min(size, _THUMB_FALLBACK_SCAN_BYTES), size)
-                jpegs = [prefix[s:e] for s, e in _scan(prefix)]
-                if not jpegs and size > _THUMB_FALLBACK_SCAN_BYTES:
-                    data = _read_full_raw(stream, size)
-                    jpegs = [data[s:e] for s, e in _scan(data)]
-
-    # Pick the smallest candidate that is >= max_edge (fastest decode), else the largest available.
-    candidates: list[tuple[int, bytes]] = []
-    for raw_jpg in jpegs:
-        try:
-            with Image.open(BytesIO(raw_jpg), formats=["JPEG"]) as probe:
-                candidates.append((max(probe.size), raw_jpg))
-        except (OSError, ValueError, SyntaxError, EOFError):
-            continue
-    if not candidates:
-        raise ImageIntegrityError("未找到可用的 RAW 缩略图预览。")
-    big_enough = [c for c in candidates if c[0] >= max_edge]
-    chosen = min(big_enough, key=lambda c: c[0])[1] if big_enough else max(candidates, key=lambda c: c[0])[1]
-
-    with Image.open(BytesIO(chosen), formats=["JPEG"]) as img:
-        tag = img.getexif().get(274)
-        effective = tag if type(tag) is int and 2 <= tag <= 8 else orientation
-        if max(img.size) > max_edge * 2:
-            img.draft("RGB", (max_edge * 2, max_edge * 2))
-        img.load()
-        rgb = _apply_orientation(img, effective).convert("RGB")
-        rgb.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-        rgb.info.clear()
-        buf = BytesIO()
-        rgb.save(buf, format="JPEG", quality=quality)
-        return buf.getvalue()
+        result = _raw_thumbnail(jpegs, orientation, max_edge, quality)
+        if result is not None:
+            return result
+        if suffix != ".raf":
+            prefix = _read_exact_at(stream, 0, min(size, _THUMB_FALLBACK_SCAN_BYTES), size)
+            result = _raw_thumbnail([prefix[s:e] for s, e in _scan(prefix)], orientation, max_edge, quality)
+            if result is None and size > len(prefix):
+                data = _read_full_raw(stream, size)
+                result = _raw_thumbnail([data[s:e] for s, e in _scan(data)], orientation, max_edge, quality)
+            if result is not None:
+                return result
+    raise ImageIntegrityError("未找到可用的 RAW 缩略图预览。")

@@ -19,8 +19,11 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from openfurryaf_data.errors import PathSafetyError
 from openfurryaf_data.contracts import (
+    atomic_write_bytes,
     atomic_write_text_lf,
+    check_output_dir,
     compute_sha256_bytes,
     write_jsonl_atomic,
 )
@@ -59,7 +62,7 @@ def _save_jpeg(img: Image.Image, path: Path) -> bytes:
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=92)
     data = buf.getvalue()
-    path.write_bytes(data)
+    atomic_write_bytes(path, data)
     return data
 
 
@@ -74,6 +77,9 @@ def _make_bg(w: int, h: int, top: tuple[int, int, int], bottom: tuple[int, int, 
 
 
 def build_demo(out_dir: Path) -> dict[str, object]:
+    check_output_dir(out_dir)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise ValueError("体验数据需要新建或空的输出目录，以免覆盖已有文件。")
     images_dir = out_dir / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
     w, h = 1280, 854
@@ -301,10 +307,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成零真图、6 张纯合成 OpenFurryAF-Data 快速体验包。")
     parser.add_argument("--out", type=Path, required=True, help="输出目录（请放在仓库外，如 ../ofaf_synthetic_demo）。")
     args = parser.parse_args(argv)
-    info = build_demo(args.out)
+    try:
+        info = build_demo(args.out)
+    except (OSError, ValueError, PathSafetyError) as exc:
+        parser.error(str(exc))
     print(f"已生成 {info['image_count']} 张纯合成体验数据：{info['out_dir']}")
     print("直接运行以下命令体验中文工作台与多模型对照：")
-    print(f"  ofaf studio --manifest {info['manifest_path']} --model-labels \"DemoModel={info['overlay_path']}\"")
+    print(f"  ofaf studio --manifest \"{info['manifest_path']}\" --model-labels \"DemoModel={info['overlay_path']}\"")
     return 0
 
 

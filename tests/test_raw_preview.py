@@ -3,18 +3,21 @@
 import json
 import struct
 import tempfile
+import threading
 import unittest
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
+from openfurryaf_data.cli import main
 from openfurryaf_data.contracts import read_jsonl
-from openfurryaf_data.errors import ConsentError, ImageIntegrityError, SchemaValidationError
+from openfurryaf_data.errors import ConsentError, ImageIntegrityError, OfaError, PathSafetyError, SchemaValidationError
 from openfurryaf_data.ingest import ingest_shoot
 from openfurryaf_data.linter import lint_manifest
-from openfurryaf_data.raw_preview import extract_fast_thumbnail, extract_raw_preview
+from openfurryaf_data.raw_preview import extract_fast_thumbnail, extract_raw_preview, extract_raw_preview_unchecked_mono
 
 
 def jpeg(size=(1600, 1066), *, orientation=None, monochrome=False, progressive=False):
@@ -269,3 +272,97 @@ class RawPreviewTests(unittest.TestCase):
         with Image.open(BytesIO(thumb_bytes)) as th:
             self.assertLessEqual(max(th.size), 360)
             self.assertGreater(th.height, th.width)
+
+    def test_bad_dct_candidate_falls_back_and_preserves_rotation(self):
+        bad = bytearray(jpeg((2600, 1400)))
+        bad[bad.index(b"\xff\xc0") + 12] = 3  # absent quantization table, valid dimensions and EOI
+        good = jpeg((1600, 900), orientation=6, monochrome=True)
+        for data in (tiff(bad, orientation=6) + good, tiff(bad, thumbnail=good, orientation=6)):
+            self.path.write_bytes(data)
+            self.assertEqual(extract_raw_preview_unchecked_mono(self.path), (good, (1600, 900), 6))
+            self.assertTrue(extract_raw_preview(self.path)[3])
+            with Image.open(BytesIO(extract_fast_thumbnail(self.path))) as thumb:
+                self.assertEqual(thumb.height, 360)
+                self.assertLess(thumb.width, 360)
+        self.path.write_bytes(tiff(bad))
+        for extract in (extract_raw_preview_unchecked_mono, extract_fast_thumbnail):
+            with self.assertRaises(ImageIntegrityError):
+                extract(self.path)
+
+    def test_short_ifd_span_fallback_and_seek_threshold(self):
+        full = jpeg((2560, 1500))
+        self.path.write_bytes(tiff(full[:-2]) + full[-2:])
+        self.assertEqual(extract_raw_preview(self.path)[0], full)
+        self.path.write_bytes(tiff(full))
+        with patch("openfurryaf_data.raw_preview._read_full_raw", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(extract_raw_preview_unchecked_mono(self.path)[0], full)
+
+    def test_abort_last_progress_and_label_stage_preserves_batch(self):
+        for i in range(3):
+            Image.new("RGB", (80, 80), (i * 90, 0, 0)).save(self.src / f"{i}.png")
+        self.out.mkdir()
+        marker = self.out / "raw_manifest.jsonl"
+        marker.write_bytes(b"original")
+        for workers in (1, 8):
+            cancel = threading.Event()
+
+            def progress(done, total, *_):
+                if done == total:
+                    cancel.set()
+
+            with self.assertRaises(OfaError) as exc:
+                self.ingest(workers=workers, progress_callback=progress, cancel_event=cancel)
+            self.assertEqual(exc.exception.error_code, "INGEST_CANCELLED")
+            cancel.clear()
+            with patch("openfurryaf_data.ingest.apply_labels", side_effect=lambda *a, **kw: cancel.set() or {}):
+                with self.assertRaises(OfaError) as exc:
+                    self.ingest(workers=workers, with_labels_path=self.root, label_format="yolo", cancel_event=cancel)
+            self.assertEqual(exc.exception.error_code, "INGEST_CANCELLED")
+            with patch("openfurryaf_data.ingest.apply_labels", side_effect=SchemaValidationError("invalid")):
+                with self.assertRaises(SchemaValidationError):
+                    self.ingest(workers=workers, with_labels_path=self.root, label_format="yolo")
+            self.assertEqual(marker.read_bytes(), b"original")
+            self.assertFalse(list(self.root.glob(".ingest-*")))
+            self.assertFalse((self.out / "images").exists())
+
+    def test_selected_files_and_mixed_worker_order(self):
+        for i in range(21):
+            (self.src / f"{i:02}.jpg").write_bytes(b"bad" if i == 5 else jpeg((160 + i % 7, 120)))
+        for entry in (Path("../other.jpg"), self.root / "other.jpg", Path("bad\0.jpg")):
+            with self.assertRaises(PathSafetyError):
+                self.ingest(selected_files=[entry])
+        with self.assertRaises(ImageIntegrityError):
+            self.ingest(workers=8, strict_corrupt=True)
+        self.assertFalse(self.out.exists())
+        one = self.ingest(workers=1)
+        eight = self.ingest(workers=8, selected_files=list(reversed(list(self.src.iterdir()))))
+        for key in ("manifest_sha256", "duplicates_skipped", "rejected", "ingested_count"):
+            self.assertEqual(one[key], eight[key])
+        self.assertEqual(one["ingested_count"], 7)
+        self.assertEqual(one["rejected"][0]["source_index"], 6)
+
+    def test_selected_link_not_followed(self):
+        original = self.src / "original.jpg"
+        original.write_bytes(jpeg())
+        link = self.src / "linked.jpg"
+        try:
+            link.symlink_to(original)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(PathSafetyError):
+            self.ingest(selected_files=[link])
+
+    def test_cli_file_list_keeps_leading_space_and_rejects_outside_paths(self):
+        paths = self.root / "list.txt"
+        (self.src / " image.jpg").write_bytes(jpeg((180, 120)))
+        (self.src / "image.jpg").write_bytes(jpeg((100, 80)))
+        args = ["ingest", "--input", str(self.src), "--out", str(self.out), "--shoot-id", "shoot_raw123",
+                "--consent", "L1_dual_consent", "--scene", "outdoor_natural", "--file-list", str(paths), "--json"]
+        paths.write_bytes(b"../other.jpg\n")
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(args), PathSafetyError.exit_code)
+        self.assertEqual(json.loads(output.getvalue())["error_code"], PathSafetyError.error_code)
+        paths.write_bytes(b"\xef\xbb\xbf image.jpg\n\n")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(args), 0)
+        self.assertEqual(read_jsonl(self.out / "raw_manifest.jsonl")[0]["width"], 180)

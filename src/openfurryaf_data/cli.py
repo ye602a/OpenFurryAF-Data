@@ -206,7 +206,8 @@ def _run(command, **args):
                 lines = file_list_path.read_text(encoding="utf-8-sig").splitlines()
             except (OSError, UnicodeError) as exc:
                 raise SchemaValidationError("无法读取 --file-list 文件，请检查路径与 UTF-8 编码。") from exc
-            selected_files = [Path(line.strip()) for line in lines if line.strip()]
+            # Spaces are legal filename characters, including at the start of a name.
+            selected_files = [Path(line) for line in lines if line.strip()]
             if not selected_files:
                 raise SchemaValidationError("--file-list 为空，没有待入库图片。")
         return ingest_shoot(consent_tier=tiers[0] if tiers else None,

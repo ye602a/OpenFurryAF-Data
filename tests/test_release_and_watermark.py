@@ -9,7 +9,9 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -20,13 +22,14 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from openfurryaf_data.contracts import compute_sha256_bytes, write_jsonl_atomic
-from openfurryaf_data.errors import PolicyViolationError, SchemaValidationError
+from openfurryaf_data.contracts import compute_sha256_bytes, read_jsonl, write_jsonl_atomic
+from openfurryaf_data.errors import ImageIntegrityError, PathSafetyError, PolicyViolationError, SchemaValidationError
 from openfurryaf_data.linter import lint_manifest
-from openfurryaf_data.release import seal_release, verify_watermark_release
+from openfurryaf_data.release import _append_ledger_entry, seal_release, verify_watermark_release
 from openfurryaf_data.watermark import (
     derive_watermark_id,
     embed_watermark_bytes,
+    embed_watermark_image,
     extract_watermark_image,
 )
 
@@ -134,6 +137,18 @@ class WatermarkRobustnessTests(unittest.TestCase):
             self.assertTrue(res_small["detected"])
             self.assertEqual(res_small["watermark_id"], wm_id)
 
+    def test_odd_grayscale_and_alpha_flattening(self):
+        kwargs = dict(watermark_id="abcdef01234", secret_key=TEST_KEY)
+        gray = Image.new("L", (769, 577), 128)
+        rgba = Image.new("RGBA", gray.size, (240, 40, 5, 0))
+        marked, _ = embed_watermark_image(gray, **kwargs)
+        transparent, _ = embed_watermark_image(rgba, **kwargs)
+        self.assertEqual(marked.size, gray.size)
+        self.assertEqual(marked.tobytes(), transparent.tobytes())
+        self.assertEqual(extract_watermark_image(marked, secret_key=TEST_KEY)["watermark_id"], kwargs["watermark_id"])
+        with self.assertRaises(ImageIntegrityError):
+            embed_watermark_image(Image.new("RGB", (0, 10)), **kwargs)
+
     def test_invalid_secret_key_and_strength_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             img_path = Path(tmp) / "synthetic.jpg"
@@ -227,6 +242,70 @@ class ReleaseSealingTests(unittest.TestCase):
             self.assertEqual(len(check["matched_releases"]), 1)
             self.assertEqual(check["matched_releases"][0]["recipient"], "fanhuahrg")
             self.assertEqual(check["matched_releases"][0]["release_id"], "v0.1.0-pilot50")
+
+    def test_atomic_ledger_and_publishing_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.jsonl"
+            rows = [{"watermark_id": f"{i:011x}"} for i in range(12)]
+            with ThreadPoolExecutor(6) as pool:
+                list(pool.map(lambda row: _append_ledger_entry(ledger, row), rows))
+            self.assertCountEqual(read_jsonl(ledger), rows)
+            ledger.write_bytes(b"bad ledger")
+            manifest, imgs = self._build_fixture(root)
+            out = root / "output.tar"
+            args = dict(images_dir=imgs, output_tar_path=out, release_id="v1", recipient="unit", secret_key=TEST_KEY)
+            for alias in (out, manifest, imgs / "ledger.jsonl"):
+                with self.assertRaises(PathSafetyError):
+                    seal_release(manifest, ledger_path=alias, **args)
+            with self.assertRaises(SchemaValidationError):
+                seal_release(manifest, ledger_path=ledger, **args)
+            self.assertFalse(out.exists())
+            self.assertEqual(ledger.read_bytes(), b"bad ledger")
+            out.write_bytes(b"existing")
+            with self.assertRaises(PathSafetyError):
+                seal_release(manifest, ledger_path=ledger, **args)
+            self.assertEqual(out.read_bytes(), b"existing")
+
+    def test_filename_collision_tiny_image_and_changed_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, imgs = self._build_fixture(root)
+            ledger, out = root / "ledger.jsonl", root / "output.tar"
+            args = dict(images_dir=imgs, output_tar_path=out, release_id="v1", recipient="unit",
+                        secret_key=TEST_KEY, ledger_path=ledger)
+            rows = read_jsonl(manifest)
+            first = imgs / rows[0]["file_name"]
+            other = first.with_suffix(".png")
+            with Image.open(imgs / rows[1]["file_name"]) as img:
+                img.save(other)
+            rows[1].update(file_name=other.name, sha256=compute_sha256_bytes(other.read_bytes()))
+            write_jsonl_atomic(manifest, rows)
+            with self.assertRaisesRegex(SchemaValidationError, "文件名重复"):
+                seal_release(manifest, **args)
+            with patch("openfurryaf_data.release.compute_sha256_bytes", return_value="0" * 64):
+                with self.assertRaisesRegex(ImageIntegrityError, "变更"):
+                    seal_release(manifest, **args)
+            Image.new("RGB", (80, 64), "gray").save(first)
+            rows[0].update(width=80, height=64, sha256=compute_sha256_bytes(first.read_bytes()))
+            write_jsonl_atomic(manifest, rows[:1])
+            with self.assertRaisesRegex(ImageIntegrityError, "无法验证水印"):
+                seal_release(manifest, **args)
+            self.assertFalse(out.exists())
+            self.assertFalse(ledger.exists())
+
+    def test_tar_reproducible_at_fixed_issuance_time(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("openfurryaf_data.release.datetime") as clock:
+            clock.now.return_value.strftime.return_value = "2026-01-01T00:00:00Z"
+            root = Path(tmp)
+            manifest, imgs = self._build_fixture(root)
+            hashes = []
+            for i in range(2):
+                result = seal_release(manifest, images_dir=imgs, output_tar_path=root / f"{i}.tar",
+                                      release_id="v1", recipient="unit", secret_key=TEST_KEY,
+                                      ledger_path=root / "ledger.jsonl", nonce="fixed")
+                hashes.append(result["tar_sha256"])
+            self.assertEqual(hashes[0], hashes[1])
 
     def test_seal_release_blocks_draft_auto_and_unchecked_l2(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,6 +446,13 @@ class ReleaseSealingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("已生成 6 张", proc.stdout)
+            marker = out_dir / "raw_manifest.jsonl"
+            original = marker.read_bytes()
+            retry = subprocess.run(proc.args, env=env, capture_output=True, encoding="utf-8")
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("空的输出目录", retry.stderr)
+            self.assertEqual(marker.read_bytes(), original)
             lint_res = lint_manifest(
                 out_dir / "raw_manifest.jsonl",
                 images_dir=out_dir / "images",
