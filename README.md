@@ -67,7 +67,8 @@ OpenFurryAF-Data/
 │   ├── bucket_policy.example.json     # 样本配比与风控门禁配置模板
 │   └── consent_ledger.template.csv    # 贡献者本地留存的授权台账模板（永不上传）
 ├── examples/
-│   └── sample_manifest.jsonl          # 100% 合成虚拟示例数据清单
+│   ├── sample_manifest.jsonl          # 100% 合成虚拟示例数据清单
+│   └── build_synthetic_demo.py        # 30 秒生成 6 张零真图纯合成体验包（含模型对照层）
 ├── src/openfurryaf_data/              # CLI、数据处理模块、本地服务与内嵌工作台
 ├── tools/                             # 净室 CLI 工具箱与 ofaf studio 中文工作台使用说明
 └── tests/                             # 自动化与 python -O 红队门禁单测
@@ -90,6 +91,14 @@ OpenFurryAF-Data/
 ## 快速开始
 
 需要 Python 3.10+、Pillow 10+ 和 NumPy 1.24+（跨平台支持 Windows / macOS / Linux，已通过 Ubuntu + Windows 双平台 CI 验证）。示例假设素材已满足 `L1` 合作创作/知情授权口径（详见[授权明白纸](docs/02_consent_and_privacy.md)），原片和输出都在仓库外；请按实际授权和场景填写参数，每场使用独立的匿名场次号与输出目录。
+
+### 方式零：30 秒零真图快速体验（无需准备照片，直接体验工作台与多模型对照）
+
+```bash
+pip install .
+python examples/build_synthetic_demo.py --out ../ofaf_synthetic_demo
+ofaf studio --manifest ../ofaf_synthetic_demo/raw_manifest.jsonl --model-labels "DemoModel=../ofaf_synthetic_demo/demo_model_overlay.jsonl"
+```
 
 ### 方式一：图形启动台（推荐给摄影师 / 非命令行用户）
 

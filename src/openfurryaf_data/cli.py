@@ -36,11 +36,11 @@ def _parser() -> _Parser:
 
     def command(name, help_text, *, out=None, policy=False):
         p = commands.add_parser(name, help=help_text, description=help_text)
-        if name not in ("ingest", "gui"):
+        if name not in ("ingest", "gui", "verify-watermark"):
             p.add_argument("--manifest", dest="manifest_path", required=True, type=Path)
         if out:
             p.add_argument("--out", dest=out, type=Path, required=True,
-                           help="输出目录" if out == "output_dir" else "输出 JSONL 文件")
+                           help="输出目录" if out == "output_dir" else "输出文件路径")
         if policy:
             p.add_argument("--policy", dest="policy_path", type=Path)
         return p
@@ -116,6 +116,28 @@ def _parser() -> _Parser:
                    help="跳过所选类别中没有目标框的正样本。")
     p.add_argument("--strict-l2-scrubbed", action="store_true", help="要求所有导出的 L2 图片已确认脱敏。")
     p.add_argument("--no-copy-images", dest="copy_images", action="store_false")
+
+    p = command("seal-release", "为受控共建成员签发带唯一不可见溯源水印的只读 .tar 快照并登记本地分发台账。",
+                out="output_tar_path", policy=True)
+    p.add_argument("--images-dir", required=True, type=Path, help="已脱敏图片目录。")
+    p.add_argument("--release-id", required=True, help="不可变快照版本号，如 v0.1.0-pilot50。")
+    p.add_argument("--recipient", required=True, help="接收者匿名代号或 GitHub 账号，如 fanhuahrg。")
+    p.add_argument("--ledger", dest="ledger_path", required=True, type=Path,
+                   help="维护者本机私密分发台账（JSONL，严禁上传 Git）。")
+    p.add_argument("--secret-key", help="维护者水印密钥（推荐优先使用环境变量而非命令行明文）。")
+    p.add_argument("--secret-key-env", default="OFAF_WATERMARK_KEY",
+                   help="读取维护者水印密钥的环境变量名，默认 OFAF_WATERMARK_KEY。")
+    p.add_argument("--strength", type=float, default=16.0, help="频域水印强度（8–45，默认 16.0）。")
+    p.add_argument("--jpeg-quality", type=int, default=92)
+    p.add_argument("--nonce", help="可选确定性签发盐值（留空默认使用签发 UTC 时间）。")
+
+    p = command("verify-watermark", "从疑似外泄图片中提取不可见溯源水印并可选匹配本地分发台账。")
+    p.add_argument("--image", dest="image_path", required=True, type=Path, help="待检测图片路径。")
+    p.add_argument("--ledger", dest="ledger_path", type=Path, help="可选维护者本地私密分发台账（JSONL）。")
+    p.add_argument("--secret-key", help="维护者水印密钥（推荐优先使用环境变量）。")
+    p.add_argument("--secret-key-env", default="OFAF_WATERMARK_KEY",
+                   help="读取维护者水印密钥的环境变量名，默认 OFAF_WATERMARK_KEY。")
+    p.add_argument("--min-confidence", type=float, default=0.18, help="判定命中的最低置信度阈值，默认 0.18。")
 
     p = command("studio", "在本机浏览器标注、打码、体检并打包。启动后请保留完整链接，点击安全退出或按 Ctrl+C 停止服务。", policy=True)
     p.add_argument("--images-dir", type=Path, help="默认读取清单同级的 images 目录。")
@@ -208,6 +230,16 @@ def _run(command, **args):
         from .exporter import export_dataset
 
         return export_dataset(**args)
+    if command == "seal-release":
+        from .release import resolve_secret_key, seal_release
+
+        key = resolve_secret_key(args.pop("secret_key"), args.pop("secret_key_env"))
+        return seal_release(secret_key=key, **args)
+    if command == "verify-watermark":
+        from .release import resolve_secret_key, verify_watermark_release
+
+        key = resolve_secret_key(args.pop("secret_key"), args.pop("secret_key_env"))
+        return verify_watermark_release(secret_key=key, **args)
     raise OfaError("未知子命令。", error_code="INVALID_ARGUMENT")
 
 
@@ -278,6 +310,20 @@ def _summary(command, result):
         return skipped + f"去重后保留 {result['output_count']} 张，划分结果 {result['split_counts']}。"
     if command == "audit":
         return skipped + f"审计 {result['record_count']} 张，{len(result['violations'])} 项违规，{len(result['warnings'])} 个警告。"
+    if command == "seal-release":
+        return (
+            skipped
+            + f"已为 {result['recipient']} 签发受控快照 {result['release_id']}（{result['image_count']} 张，"
+            f"指纹 {result['watermark_id']}，平均 PSNR {result['mean_psnr_db']} dB）：{result['output_tar']}"
+        )
+    if command == "verify-watermark":
+        if not result["detected"]:
+            return f"未检测到有效溯源水印（crc_ok={result['crc_ok']}，置信度 {result['confidence']}）。"
+        hits = result.get("matched_releases") or []
+        if hits:
+            desc = "，".join(f"{h['recipient']}({h['release_id']})" for h in hits)
+            return f"命中溯源水印 {result['watermark_id']}（置信度 {result['confidence']}），匹配签发记录：{desc}。"
+        return f"命中溯源水印 {result['watermark_id']}（置信度 {result['confidence']}，未提供或未匹配台账）。"
     if result["skipped_empty_profile_positives"]:
         skipped += f"已跳过 {result['skipped_empty_profile_positives']} 张所选类别无框的正样本。"
     return skipped + f"已将 {result['exported_images']} 条记录导出至 {result['output_dir']}。"

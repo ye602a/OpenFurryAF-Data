@@ -16,5 +16,6 @@ python -O -m unittest discover -s tests -v
 | `test_audit_and_export.py` | 重采样后的配比偏差、跨集泄漏、审核门禁、退回图片排除、确定性导出及失败时保护旧目录 |
 | `test_cli_e2e_and_redteam.py` | 子进程对比两种 Python 模式的工作流、退出码和错误 JSON，检查非法参数、路径、异常清单、坏图及裸断言 |
 | `test_studio_server.py` | 本机服务与页面调用、保存和打码撤销、标注审核与打包、8 个对照层上限、显隐键与难负例弹窗隔离、浏览器启动选项 |
+| `test_release_and_watermark.py` | 64 位频域盲水印嵌入提取（JPEG 重压缩/降分辨存活、误报与错密钥拦截）、`seal-release` / `verify-watermark` 门禁与台账溯源、零真图合成体验包生成与体检 |
 
 工作台交互测试用 Node.js 执行实际页面脚本，以简化的 DOM 和画布对象连接真实回环服务。浏览器启动测试拦截 `webbrowser.open`，检查默认、`--no-open` 和 `--open` 在文本与 JSON 输出下的调用情况。缺少 Node.js 或内置 `fetch` 时，交互用例会跳过。检查两次运行的失败、错误和跳过计数，另行在真实浏览器验收排版、鼠标绘框和输入法行为。

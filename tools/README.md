@@ -4,9 +4,9 @@
 
 所有子命令都接受 `--json`，可放在子命令前或后。标准输出为一个 UTF-8 JSON 对象。失败时检查退出码和 `error_code`、`message`、`hint`。工作台在启动时就输出链接，服务会持续运行到安全退出或按 `Ctrl+C`。
 
-## 九个子命令
+## 十一个子命令
 
-除 `ingest` 与 `gui` 外，所有命令都需要 `--manifest <清单路径>`。下表中的输出文件或目录用 `--out` 指定。
+除 `ingest`、`gui` 与 `verify-watermark` 外，所有命令都需要 `--manifest <清单路径>`。下表中的输出文件或目录用 `--out` 指定。
 
 | 子命令 | 主要参数和行为 | 输出 |
 | --- | --- | --- |
@@ -19,6 +19,8 @@
 | `split-dedup` | 按 SHA-256 去重、按场次与匿名集群隔离切分、降低高频集群权重。`--lock-eval` 或 `--lock-eval-file` 锁定评测场次 | 带切分和权重的 JSONL 文件 |
 | `audit` | 比较原始占比和加权采样后占比，默认检查训练集。`--split all` 检查全清单，`--policy` 指定配比策略 | 可用 `--report-json`、`--report-md` 输出报告，违规默认返回 15 |
 | `export` | 要求 `--images-dir`。用 `--format yolo` 或 `--format coco` 选择格式，`--class-profile full` 或 `head_eye` 选择类别 | 含 `release_manifest.sha256` 的发布目录，重复导出会替换该目录，请勿混放其他文件 |
+| `seal-release` | 维护者签发 Tier 2 受控快照：强制通过已审核与 L2 隐私门禁、自动排除 `rejected`，用 `OFAF_WATERMARK_KEY` 为所有图片嵌入抗重压缩/缩放的 64 位不可见频域溯源指纹并登记私密 `--ledger` | 原子写入只读 `.tar`（含 `images/`、`labeled_manifest.jsonl`、`RELEASE_NOTICE.txt`、`SEAL_METADATA.json`、`SHA256SUMS`） |
+| `verify-watermark` | 传入 `--image <疑似图片>` 与维护者密钥（环境变量 `OFAF_WATERMARK_KEY`），提取 64 位溯源指纹并校验 CRC-16；附加 `--ledger` 可直接定位签发版本与接收者 | 检测结果 JSON（`detected`、`watermark_id`、`confidence`、`matched_releases`） |
 
 入库前须明确确认 `L1_dual_consent` 或 `L2_public_scrubbed`。缺失、重复或无效授权返回 10。每场单独输出，长边默认 2048 像素，允许 1280–2560，不放大原图。默认跳过损坏图片，`--strict-corrupt` 可要求整批中止。还没标注的正样本可先用 `lint --allow-unlabeled-positives` 检查。
 

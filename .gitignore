@@ -17,12 +17,15 @@ datasets/
 *.raf
 *.dng
 
-# Private consent ledgers & identity mappings (MUST stay local only)
+# Private consent ledgers, release ledgers & identity mappings (MUST stay local only)
 *consent_ledger*.csv
 !schemas/consent_ledger.template.csv
+*release_ledger*
 *identity_map*
 *cn_mapping*
 *.private.*
+*_sealed_*.tar
+vault/
 
 # Model weights, caches, and runtime artifacts
 *.pt

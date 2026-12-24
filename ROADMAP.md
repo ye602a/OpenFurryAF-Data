@@ -29,6 +29,8 @@
 - [x] `split-dedup`：精确去重、轻量视觉指纹与外部向量 SPI、可选收缩白化去偏、`union-find` 跨场次防泄漏、`--lock-eval` 评测集锁定与高频角色平滑降权
 - [x] `audit`：原始占比 vs 加权采样有效占比双口径审计（JSON/Markdown 报表，越界硬退出码 `15`）
 - [x] `export`：原子暂存提交导出 `YOLO`（`full` / `head_eye` + 权重表）与 `COCO`，生成确定性 `release_manifest.sha256`
+- [x] `seal-release` / `verify-watermark`：Tier 2 受控快照原子签发与按接收者嵌入 64 位抗重压缩/缩放频域盲水印（纯 Pillow + NumPy 零新依赖），支持维护者私密 `release_ledger.jsonl` 溯源核验
+- [x] `examples/build_synthetic_demo.py`：30 秒生成 6 张零真图纯合成体验包（含多人/L2/残头/难负例/对照模型层），方便外部开发者无门槛试用工具链
 
 ### 4. 全中文离线标注与审核工作台（`ofaf studio`）
 - [x] 零外链 CDN、零 `innerHTML`、FPW UIKIT Obsidian 暗房界面与单行自适应折射液态玻璃 HUD
