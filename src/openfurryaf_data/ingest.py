@@ -1,12 +1,15 @@
-"""Anonymous image intake and shoot-level withdrawal."""
+"""Anonymous image intake and shoot-level withdrawal with parallel acceleration."""
 
 from __future__ import annotations
 
 import os
 import shutil
 import struct
-import zlib
 import tempfile
+import threading
+import zlib
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -21,15 +24,17 @@ from .contracts import (
     ensure_within_root, infer_orientation, read_jsonl, validate_portable_filename,
     write_jsonl_atomic,
 )
-from .errors import ConsentError, ImageIntegrityError, PathSafetyError, SchemaValidationError
+from .errors import ConsentError, ImageIntegrityError, OfaError, PathSafetyError, SchemaValidationError
 from .importers import apply_labels
 from .linter import require_valid_records, verify_container
 from .raw_preview import (
     ALLOWED_RAW_MIN_EDGE_MAX, ALLOWED_RAW_MIN_EDGE_MIN, DEFAULT_RAW_MIN_LONG_EDGE,
-    RAW_EXTENSIONS, extract_raw_preview,
+    RAW_EXTENSIONS, extract_raw_preview_unchecked_mono, is_monochrome_image,
 )
 
 _EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+MAX_WORKERS = 32
+DEFAULT_WORKERS = min(8, max(1, os.cpu_count() or 1))
 
 
 def _check_shoot_id(value: str) -> None:
@@ -50,13 +55,17 @@ def _scrub(
     is_raw = path.suffix.lower() in RAW_EXTENSIONS
     is_monochrome = False
     if is_raw:
-        jpeg, raw_size, orientation, is_monochrome = extract_raw_preview(path, min_long_edge=raw_min_long_edge)
-        source = BytesIO(jpeg)
+        jpeg, raw_size, orientation = extract_raw_preview_unchecked_mono(path, min_long_edge=raw_min_long_edge)
+        source: Any = BytesIO(jpeg)
     else:
         verify_container(path)
         source = path
     with Image.open(source) as original:
         if is_raw:
+            # Draft at 2x target long edge for ultra-fast libjpeg DCT downscale while preserving LANCZOS sharpness.
+            if max(raw_size) > max_edge * 2:
+                original.draft("RGB", (max_edge * 2, max_edge * 2))
+            original.load()
             # Use the reconciled tag exactly once, including when only IFD0 supplied it.
             method = {
                 2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
@@ -69,6 +78,8 @@ def _scrub(
             raw_size = original.size
             raw_orient = original.getexif().get(274, 1)
             orientation = raw_orient if type(raw_orient) is int and 1 <= raw_orient <= 8 else 1
+            if original.format == "JPEG" and max(raw_size) > max_edge * 2:
+                original.draft("RGB", (max_edge * 2, max_edge * 2))
             original.load()
             transposed = ImageOps.exif_transpose(original)
         if "A" in transposed.getbands() or "transparency" in transposed.info:
@@ -81,14 +92,39 @@ def _scrub(
         rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS, reducing_gap=None)
     if min(rgb.size) < 64:
         raise ValueError("缩放后图片短边不足 64 像素。")
+    if is_raw:
+        is_monochrome = is_monochrome_image(rgb)
     rgb.info.clear()
     buf = BytesIO()
     rgb.save(buf, format="JPEG", quality=quality)
     return buf.getvalue(), rgb.width, rgb.height, raw_size, orientation, is_raw, is_monochrome
 
 
-def _candidates(root: Path, *, include_raw: bool = False) -> list[Path]:
+def _candidates(
+    root: Path, *, include_raw: bool = False, selected_files: list[Path] | None = None,
+) -> list[Path]:
     extensions = _EXTENSIONS | RAW_EXTENSIONS if include_raw else _EXTENSIONS
+    if selected_files is not None:
+        if not isinstance(selected_files, list) or not selected_files:
+            raise SchemaValidationError("已选文件列表不能为空。")
+        seen_resolved: set[Path] = set()
+        paths: list[Path] = []
+        for raw_entry in selected_files:
+            candidate = Path(raw_entry)
+            if not candidate.is_absolute():
+                candidate = root / candidate
+            resolved = ensure_within_root(root, candidate)
+            if not resolved.is_file():
+                raise PathSafetyError("选定的原片文件不存在或不是普通文件。")
+            if resolved.suffix.lower() not in extensions:
+                raise SchemaValidationError(
+                    "选定文件中包含未启用的格式（如 RAW 文件请先勾选开启 RAW 提取）。"
+                )
+            if resolved not in seen_resolved:
+                seen_resolved.add(resolved)
+                paths.append(resolved)
+        return sorted(paths, key=lambda p: (p.as_posix().casefold(), p.as_posix()))
+
     paths = []
     for entry in root.rglob("*"):
         if entry.is_symlink() or entry.suffix.lower() in extensions or entry.is_dir():
@@ -137,6 +173,20 @@ def _publish_batch(stage: Path, target: Path, paths: list[str]) -> None:
         raise
 
 
+def _scrub_one(
+    index: int, path: Path, max_edge: int, jpeg_quality: int, raw_min_long_edge: int,
+    cancel_event: threading.Event | None,
+) -> tuple[int, Path, Any, Exception | None]:
+    if cancel_event is not None and cancel_event.is_set():
+        return index, path, None, OfaError("入库已取消。", error_code="INGEST_CANCELLED")
+    try:
+        outcome = _scrub(path, max_edge, jpeg_quality, raw_min_long_edge=raw_min_long_edge)
+        return index, path, outcome, None
+    except (ImageIntegrityError, OSError, ValueError, SyntaxError, Image.DecompressionBombError,
+            EOFError, IndexError, TypeError, OverflowError, struct.error, zlib.error) as exc:
+        return index, path, None, exc
+
+
 def ingest_shoot(
     input_dir: Path, output_dir: Path, *, shoot_id: str, consent_tier: str | None = None,
     scene_tags: list[str], sample_type: str = "positive", neg_category: str | None = None,
@@ -146,6 +196,9 @@ def ingest_shoot(
     classes_path: Path | None = None, label_source: str = "imported",
     labels_oriented_as: str = "transposed", strict_ambiguous: bool = False,
     include_raw: bool = False, raw_min_long_edge: int = DEFAULT_RAW_MIN_LONG_EDGE,
+    workers: int | None = None, selected_files: list[Path] | None = None,
+    progress_callback: Callable[[int, int, int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Stage a complete batch before publishing. No consent tier is inferred."""
     if not isinstance(consent_tier, str) or consent_tier not in ALLOWED_CONSENT_TIERS:
@@ -173,6 +226,12 @@ def ingest_shoot(
         raise SchemaValidationError("max_edge 必须是 1280 至 2560 的整数。")
     if type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100:
         raise SchemaValidationError("jpeg_quality 必须是 1 至 100 的整数。")
+    if workers is None:
+        effective_workers = DEFAULT_WORKERS
+    else:
+        if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+            raise SchemaValidationError(f"workers 必须是 1 至 {MAX_WORKERS} 的整数。")
+        effective_workers = workers
     if consent_ref_hash is not None and (
         not isinstance(consent_ref_hash, str) or not RE_CONSENT_REF_HASH.fullmatch(consent_ref_hash)
     ):
@@ -201,66 +260,114 @@ def ingest_shoot(
         resolved = ensure_within_root(target, child)
         if resolved != child or resolved.is_relative_to(root):
             raise PathSafetyError("输出路径存在重定向或指向原片目录。")
-    paths = _candidates(root, include_raw=include_raw)
+    paths = _candidates(root, include_raw=include_raw, selected_files=selected_files)
+    total = len(paths)
     records, rejected, duplicates = [], [], []
     raw_extracted_count = 0
     raw_warnings = []
     originals, label_summary = {}, {}
     seen: dict[str, str] = {}
     target.parent.mkdir(parents=True, exist_ok=True)
+    if progress_callback is not None:
+        progress_callback(0, total, 0, 0)
+
+    def _consume_result(index: int, path: Path, outcome: Any, exc: Exception | None, stage: Path) -> None:
+        nonlocal raw_extracted_count
+        if cancel_event is not None and cancel_event.is_set():
+            raise OfaError("入库已取消。", error_code="INGEST_CANCELLED")
+        if exc is not None:
+            if isinstance(exc, OfaError) and exc.error_code == "INGEST_CANCELLED":
+                raise exc
+            issue = {"source_index": index, "reason": type(exc).__name__}
+            if isinstance(exc, ImageIntegrityError):
+                issue["message"] = exc.message
+            if strict_corrupt:
+                message = issue.get("message", "解码或尺寸检查失败。")
+                raise ImageIntegrityError(f"第 {index} 张图片{message}", details=issue) from exc
+            rejected.append(issue)
+            return
+
+        payload, width, height, raw_size, orientation, is_raw, is_monochrome = outcome
+        digest = compute_sha256_bytes(payload)
+        if digest in seen:
+            duplicates.append({"source_index": index, "duplicate_of": seen[digest]})
+            return
+        image_id = f"{shoot_id}_{len(records) + 1:04d}"
+        name = validate_portable_filename(f"{image_id}.jpg")
+        atomic_write_bytes(stage / "images" / name, payload)
+        seen[digest] = image_id
+        record = {
+            "schema_version": SCHEMA_VERSION, "image_id": image_id, "file_name": name,
+            "sha256": digest, "width": width, "height": height,
+            "orientation": infer_orientation(width, height), "shoot_id": shoot_id,
+            "consent_tier": consent_tier, "privacy_scrubbed": False, "max_edge_px": max_edge,
+            "review_status": "unreviewed", "label_source": "manual",
+            "sample_type": sample_type, "neg_category": neg_category,
+            "scene_tags": scene_tags, "style_tags": style_tags, "split": None,
+            "identity_cluster_ids": [], "sample_weight": None, "annotations": [],
+        }
+        if consent_ref_hash is not None:
+            record["consent_ref_hash"] = consent_ref_hash
+        records.append(record)
+        if is_raw:
+            raw_extracted_count += 1
+            if is_monochrome:
+                raw_warnings.append({
+                    "source_index": index, "image_id": image_id, "code": "RAW_MONOCHROME_PREVIEW",
+                    "message": "检测到灰度/黑白 RAW 内嵌预览，请确认是否误开黑白优化校准。",
+                })
+        if with_labels_path is not None:
+            if path.name in originals:
+                raise SchemaValidationError("同名原片不能共用一份预标，请分批入库。")
+            # Pixel labels refer to the original resolution, before thumbnail scaling.
+            raw = labels_oriented_as == "raw"
+            w, h = raw_size if raw or orientation not in (5, 6, 7, 8) else raw_size[::-1]
+            originals[path.name] = {"image_id": image_id, "file_name": name, "width": w, "height": h,
+                                    "exif_orientation": orientation if raw else 1}
+
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".ingest-") as tmp:
         stage = Path(tmp)
-        for index, path in enumerate(paths, 1):
-            try:
-                payload, width, height, raw_size, orientation, is_raw, is_monochrome = _scrub(
-                    path, max_edge, jpeg_quality, raw_min_long_edge=raw_min_long_edge,
-                )
-            except (ImageIntegrityError, OSError, ValueError, SyntaxError, Image.DecompressionBombError,
-                    EOFError, IndexError, TypeError, OverflowError, struct.error, zlib.error) as exc:
-                issue = {"source_index": index, "reason": type(exc).__name__}
-                if isinstance(exc, ImageIntegrityError):
-                    issue["message"] = exc.message
-                if strict_corrupt:
-                    message = issue.get("message", "解码或尺寸检查失败。")
-                    raise ImageIntegrityError(f"第 {index} 张图片{message}", details=issue) from exc
-                rejected.append(issue)
-                continue
-            digest = compute_sha256_bytes(payload)
-            if digest in seen:
-                duplicates.append({"source_index": index, "duplicate_of": seen[digest]})
-                continue
-            image_id = f"{shoot_id}_{len(records) + 1:04d}"
-            name = validate_portable_filename(f"{image_id}.jpg")
-            atomic_write_bytes(stage / "images" / name, payload)
-            seen[digest] = image_id
-            record = {
-                "schema_version": SCHEMA_VERSION, "image_id": image_id, "file_name": name,
-                "sha256": digest, "width": width, "height": height,
-                "orientation": infer_orientation(width, height), "shoot_id": shoot_id,
-                "consent_tier": consent_tier, "privacy_scrubbed": False, "max_edge_px": max_edge,
-                "review_status": "unreviewed", "label_source": "manual",
-                "sample_type": sample_type, "neg_category": neg_category,
-                "scene_tags": scene_tags, "style_tags": style_tags, "split": None,
-                "identity_cluster_ids": [], "sample_weight": None, "annotations": [],
-            }
-            if consent_ref_hash is not None:
-                record["consent_ref_hash"] = consent_ref_hash
-            records.append(record)
-            if is_raw:
-                raw_extracted_count += 1
-                if is_monochrome:
-                    raw_warnings.append({
-                        "source_index": index, "image_id": image_id, "code": "RAW_MONOCHROME_PREVIEW",
-                        "message": "检测到灰度/黑白 RAW 内嵌预览，请确认是否误开黑白优化校准。",
-                    })
-            if with_labels_path is not None:
-                if path.name in originals:
-                    raise SchemaValidationError("同名原片不能共用一份预标，请分批入库。")
-                # Pixel labels refer to the original resolution, before thumbnail scaling.
-                raw = labels_oriented_as == "raw"
-                w, h = raw_size if raw or orientation not in (5, 6, 7, 8) else raw_size[::-1]
-                originals[path.name] = {"image_id": image_id, "file_name": name, "width": w, "height": h,
-                                        "exif_orientation": orientation if raw else 1}
+        processed = 0
+        if effective_workers == 1 or total <= 1:
+            for index, path in enumerate(paths, 1):
+                idx, p, outcome, exc = _scrub_one(index, path, max_edge, jpeg_quality, raw_min_long_edge, cancel_event)
+                _consume_result(idx, p, outcome, exc, stage)
+                processed += 1
+                if progress_callback is not None:
+                    progress_callback(processed, total, len(records), len(rejected))
+        else:
+            # Bounded sliding window keeps peak RAM flat even for large batches while preserving exact index order.
+            window = min(total, effective_workers * 2)
+            with ThreadPoolExecutor(max_workers=min(effective_workers, total)) as pool:
+                pending_futs: list[Future] = []
+                submit_iter = iter(enumerate(paths, 1))
+                for _ in range(window):
+                    index, path = next(submit_iter)
+                    pending_futs.append(
+                        pool.submit(_scrub_one, index, path, max_edge, jpeg_quality, raw_min_long_edge, cancel_event)
+                    )
+                while pending_futs:
+                    fut = pending_futs.pop(0)
+                    idx, p, outcome, exc = fut.result()
+                    if cancel_event is None or not cancel_event.is_set():
+                        try:
+                            n_idx, n_path = next(submit_iter)
+                            pending_futs.append(
+                                pool.submit(_scrub_one, n_idx, n_path, max_edge, jpeg_quality,
+                                            raw_min_long_edge, cancel_event)
+                            )
+                        except StopIteration:
+                            pass
+                    try:
+                        _consume_result(idx, p, outcome, exc, stage)
+                    except BaseException:
+                        for remaining in pending_futs:
+                            remaining.cancel()
+                        raise
+                    processed += 1
+                    if progress_callback is not None:
+                        progress_callback(processed, total, len(records), len(rejected))
+
         if not records:
             raise ImageIntegrityError("没有可用图片。", details={"rejected": rejected})
         if with_labels_path is not None:
@@ -278,17 +385,16 @@ def ingest_shoot(
         manifest_sha = write_jsonl_atomic(stage / manifest.name, records)
         sums = {f"images/{rec['file_name']}": rec["sha256"] for rec in records}
         sums[manifest.name] = manifest_sha
-        atomic_write_text_lf(stage / "SHA256SUMS", "".join(
-            f"{sums[name]}  {name}\n" for name in sorted(sums)
-        ))
+        atomic_write_text_lf(stage / "SHA256SUMS", "".join(f"{sums[k]}  {k}\n" for k in sorted(sums)))
         image_paths = [f"images/{rec['file_name']}" for rec in records]
         _publish_batch(stage, target, [*image_paths, "SHA256SUMS", manifest.name])
 
     return {
         "ok": True, **label_summary, "shoot_id": shoot_id, "consent_tier": consent_tier, "max_edge_px": max_edge,
-        "ingested_count": len(records), "rejected": rejected, "duplicates_skipped": duplicates,
-        "raw_extracted_count": raw_extracted_count, "raw_warnings": raw_warnings,
-        "manifest_path": str(manifest), "manifest_sha256": manifest_sha, "images_dir": str(images_dir),
+        "output_dir": str(target), "ingested_count": len(records), "rejected": rejected,
+        "duplicates_skipped": duplicates, "raw_extracted_count": raw_extracted_count,
+        "raw_warnings": raw_warnings, "manifest_path": str(manifest), "manifest_sha256": manifest_sha,
+        "images_dir": str(images_dir), "workers_used": min(effective_workers, max(1, total)),
     }
 
 

@@ -56,6 +56,10 @@ def _parser() -> _Parser:
     p.add_argument("--max-edge", type=int, default=DEFAULT_MAX_EDGE)
     p.add_argument("--include-raw", action="store_true", help="同时提取 RAW 最大内嵌 JPEG。")
     p.add_argument("--raw-min-long-edge", type=int, default=1280, help="RAW 内嵌图最低长边，默认 1280 像素。")
+    p.add_argument("--workers", type=int, default=None,
+                   help="并行处理线程数（1–32，默认自动取 CPU 核数上限 8）。")
+    p.add_argument("--file-list", dest="file_list_path", type=Path,
+                   help="可选 UTF-8 文件，每行一个待入库原片路径（相对 --input 或绝对路径）。")
     p.add_argument("--consent-ref-hash")
     p.add_argument("--jpeg-quality", type=int, default=92)
     p.add_argument("--strict-corrupt", action="store_true")
@@ -195,8 +199,19 @@ def _run(command, **args):
         tiers = args.pop("consent") or []
         if len(tiers) > 1:
             raise ConsentError("重复指定了授权级别。", hint="请向用户确认唯一授权级别后再入库。")
+        file_list_path = args.pop("file_list_path", None)
+        selected_files = None
+        if file_list_path is not None:
+            try:
+                lines = file_list_path.read_text(encoding="utf-8-sig").splitlines()
+            except (OSError, UnicodeError) as exc:
+                raise SchemaValidationError("无法读取 --file-list 文件，请检查路径与 UTF-8 编码。") from exc
+            selected_files = [Path(line.strip()) for line in lines if line.strip()]
+            if not selected_files:
+                raise SchemaValidationError("--file-list 为空，没有待入库图片。")
         return ingest_shoot(consent_tier=tiers[0] if tiers else None,
-                            scene_tags=_csv(args.pop("scene")), style_tags=_csv(args.pop("style")), **args)
+                            scene_tags=_csv(args.pop("scene")), style_tags=_csv(args.pop("style")),
+                            selected_files=selected_files, **args)
     if command == "withdraw":
         from .ingest import withdraw_shoot
 

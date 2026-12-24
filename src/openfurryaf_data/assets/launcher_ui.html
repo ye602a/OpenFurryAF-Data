@@ -181,6 +181,46 @@ dialog h2{font-size:15px}
 #settingsDialog .split{grid-template-columns:1fr 1fr}
 #settingsDialog .well{line-height:1.75;color:var(--muted)}
 #presetNegatives{color:var(--dim);font-size:12px}
+#progressWrap{display:flex;align-items:center;gap:8px;margin-top:4px}
+#progressTrack{flex:1;height:6px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;min-width:120px}
+#progressFill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#f59e0b);transition:width .18s var(--ease)}
+#cancelRun{border-color:rgba(255,97,77,.48);color:#ff9e96;border-radius:var(--r-pill);padding:6px 12px;font-size:12px}
+#cancelRun:hover:enabled{background:rgba(255,97,77,.16)}
+.pick-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.pick-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:var(--r-pill);background:rgba(76,201,132,.14);border:1px solid rgba(76,201,132,.42);color:#8ff0b8;font-size:11.5px;font-weight:600}
+.next-step{margin-top:6px;padding:8px 10px;border-radius:var(--r-md);background:rgba(76,201,132,.10);border:1px solid rgba(76,201,132,.34);color:var(--ink);font-size:12px;line-height:1.55}
+.warn-note{padding:7px 9px;border-radius:var(--r-md);background:rgba(229,169,76,.10);border:1px solid rgba(229,169,76,.32);color:#ffd27d;font-size:11.5px;line-height:1.45}
+#pickerDialog{width:min(1380px,96vw);height:min(880px,92vh);max-width:96vw;max-height:92vh}
+#pickerDialog[open]{display:flex;flex-direction:column}
+.picker-head{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--shell)}
+.picker-body{flex:1;min-height:0;display:grid;grid-template-columns:256px minmax(0,1fr)}
+.picker-tree{border-right:1px solid var(--border);overflow:auto;padding:8px;display:flex;flex-direction:column;gap:2px;background:var(--panel)}
+.picker-folder{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:var(--r-sm);font-size:12px;color:var(--muted);text-align:left;width:100%}
+.picker-folder:hover{background:var(--hover);color:var(--ink)}
+.picker-folder[aria-current=true]{background:var(--accent-surface);border-color:rgba(224,68,38,.52);color:#fff;font-weight:600}
+.picker-folder .f-cnt{font-size:11px;color:var(--dim);white-space:nowrap}
+.picker-folder .f-sel{font-size:11px;color:var(--ok);font-weight:600;margin-right:4px}
+.picker-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.picker-tools{padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:rgba(21,21,23,.72)}
+.picker-grid{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;align-content:start}
+.p-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:6px;border-radius:var(--r-md);background:var(--card);border:2px solid var(--border);text-align:left;cursor:pointer;transition:border-color .14s,transform .14s,opacity .14s}
+.p-card:hover{border-color:var(--border-rim)}
+.p-card.focus{box-shadow:0 0 0 2px #fff}
+.p-card.keep{border-color:var(--ok);background:rgba(76,201,132,.08)}
+.p-card.maybe{border-color:var(--warning);background:rgba(229,169,76,.08)}
+.p-card.reject{border-color:rgba(255,97,77,.48);opacity:.48}
+.p-card img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#09090b;border-radius:var(--r-sm);display:block}
+.p-meta{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;color:var(--muted)}
+.p-badge{position:absolute;top:10px;left:10px;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:700;background:rgba(12,12,14,.84);border:1px solid rgba(255,255,255,.18);color:var(--ink)}
+.p-state{position:absolute;top:10px;right:10px;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:700}
+.p-state.keep{background:var(--ok);color:#091a10}
+.p-state.maybe{background:var(--warning);color:#1f1404}
+.p-state.reject{background:var(--error);color:#fff}
+.picker-foot{padding:9px 14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--shell)}
+#lightbox{position:fixed;inset:0;z-index:50;background:rgba(8,8,10,.92);backdrop-filter:blur(16px);display:flex;flex-direction:column;padding:14px}
+#lightbox img{flex:1;min-height:0;width:100%;object-fit:contain}
+.lb-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;flex-wrap:wrap}
+@media(max-width:860px){.picker-body{grid-template-columns:1fr}.picker-tree{max-height:170px;border-right:none;border-bottom:1px solid var(--border)}}
 @media(max-width:480px){header{gap:4px;padding:0 6px}header button{padding:4px}.brand span{display:none}}
 </style>
 </head>
@@ -213,17 +253,24 @@ dialog h2{font-size:15px}
           <button class="outline" id="scan">扫描目录</button>
         </div>
         <div class="well" id="scanResult" role="status" hidden></div>
+        <div class="pick-bar">
+          <button class="outline" id="openPicker" disabled>原地预览选片（不复制原片）</button>
+          <span class="pick-chip" id="pickChip" hidden></span>
+          <button class="outline" id="clearPick" hidden>取消选片（改导全目录）</button>
+        </div>
         <label for="outputDir">输出目录　<small>每场独立目录，与原片目录分开</small></label>
         <div class="flex path">
-          <input class="grow" id="outputDir" placeholder="新批次的保存位置" autocomplete="off">
+          <input class="grow" id="outputDir" placeholder="新批次的保存位置（可选已有父目录）" autocomplete="off">
           <button class="outline" data-target="outputDir">选择文件夹</button>
         </div>
+        <label class="flex" style="margin-top:6px"><input id="autoSubdir" type="checkbox">在所选目录下自动新建独立子目录（batch_&lt;场次号&gt;）</label>
+        <small class="sub" id="outputPreview" hidden></small>
         <label for="shootId">匿名场次编号　<small>不含姓名、CN 或社交账号</small></label>
         <div class="flex">
           <input class="grow" id="shootId" placeholder="shoot_ 加 6–32 位小写字母或数字" autocomplete="off" spellcheck="false">
           <button class="outline" id="generate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>生成编号</button>
         </div>
-        <small class="sub">扫描仅统计数量。入库后请在本机私密台账中记录授权与撤回方式。</small>
+        <small class="sub">扫描与选片均不复制原片；缩略图缓存仅存本机临时目录，绝不进交付包。</small>
       </section>
       <section class="block">
         <div class="line"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></svg>授权级别</h2><span id="tierStatus" class="small">默认 L1</span></div>
@@ -234,9 +281,15 @@ dialog h2{font-size:15px}
         <p class="small dim">默认 L1；若含公开漫展/路人背景请切 L2。请勿入库未授权偷拍或搬运网图（L3）。</p>
       </section>
       <section class="block">
-        <div class="line"><h2>脱敏输出</h2><label class="flex" for="maxEdge">长边上限 <input id="maxEdge" type="number" min="1280" max="2560" value="2048"> px</label></div>
-        <label class="flex section"><input id="includeRaw" type="checkbox">自动提取 RAW 最大内嵌图</label>
-        <small class="sub" id="rawNote">硬校验长边 ≥1280px · 自动转正、去元数据 · 输出上限 1280–2560px</small>
+        <div class="line">
+          <h2>脱敏输出</h2>
+          <div class="flex">
+            <label class="flex" for="maxEdge">长边 <input id="maxEdge" type="number" min="1280" max="2560" value="2048"> px</label>
+            <label class="flex" for="workers">并行 <input id="workers" type="number" min="1" max="32" value="8" style="width:58px"> 线程</label>
+          </div>
+        </div>
+        <label class="flex section"><input id="includeRaw" type="checkbox">自动提取 RAW 最大内嵌图（高速定点读取）</label>
+        <small class="sub" id="rawNote">硬校验长边 ≥1280px · 自动转正、去元数据 · 多线程并行导出 · 输出上限 1280–2560px</small>
       </section>
     </div>
     <div class="stack" id="batch" hidden>
@@ -277,23 +330,84 @@ dialog h2{font-size:15px}
         </details>
       </div>
       <details class="block" id="overlays">
-        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>挂接外部模型预测结果 <small>可选 · 2–9 键对照</small></summary>
-        <p class="dim small">按脱敏图片编号匹配 YOLO 目录、COCO 或 JSONL 文件。含质检提示最多 8 组。</p>
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>挂接外部预测框结果 <small>仅坐标框 · 2–9 键对照</small></summary>
+        <div class="warn-note">此处仅导入<b>已生成好的坐标框文件</b>（YOLO 目录 / COCO JSON / JSONL 清单，按脱敏编号匹配），<b>不支持直接加载 `.npz / .pt / .onnx` 模型权重</b>。含复核提示最多 8 组。</div>
         <div id="models"></div>
-        <button class="outline" id="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加模型</button>
-        <label class="section" for="qc">质检提示　<small>可选</small></label>
-        <div class="flex path"><input class="grow" id="qc" placeholder="qc_hints.jsonl"><button class="outline" data-target="qc" data-kind="file">选择文件</button></div>
+        <button class="outline" id="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加预测框对照层</button>
+        <label class="section" for="qc">复核提示清单　<small>可选 · 仅 JSONL 文本/框提醒，非模型文件</small></label>
+        <div class="flex path"><input class="grow" id="qc" placeholder="qc_hints.jsonl（可选）"><button class="outline" data-target="qc" data-kind="file">选择文件</button></div>
       </details>
     </div>
   </div>
   <footer>
     <div class="glass" id="bar">
-      <div class="grow" id="message"><div role="status" id="status">正在连接本机服务…</div><a id="direct" class="ellipsis" target="_blank" rel="noopener noreferrer" hidden></a></div>
+      <div class="grow" id="message">
+        <div role="status" id="status">正在连接本机服务…</div>
+        <div id="progressWrap" hidden>
+          <div id="progressTrack"><div id="progressFill"></div></div>
+          <small id="progressText"></small>
+        </div>
+        <div class="next-step" id="nextStep" hidden></div>
+        <a id="direct" class="ellipsis" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
+      <button id="cancelRun" class="outline" hidden>取消入库</button>
       <a id="openStudio" class="outline" target="_blank" rel="noopener noreferrer" hidden>打开标注工作台</a>
       <button id="run" class="primary" disabled>开始脱敏入库并进入工作台</button>
     </div>
   </footer>
 </main>
+<dialog id="pickerDialog" aria-labelledby="pickerTitle">
+  <div class="picker-head">
+    <h2 id="pickerTitle">原地选片（不搬不复制原片）</h2>
+    <span class="pill" id="pickerStats">加载中…</span>
+    <span class="grow"></span>
+    <button class="outline" id="pickerClearCache" title="仅清空本机缩略图缓存，绝不影响原片">清空缩略图缓存</button>
+    <button id="pickerClose">关闭 <kbd>Esc</kbd></button>
+  </div>
+  <div class="picker-body">
+    <aside class="picker-tree" id="pickerTree" aria-label="文件夹树"></aside>
+    <section class="picker-main">
+      <div class="picker-tools">
+        <div class="split" id="pickerFilter" style="grid-template-columns:repeat(5,auto)">
+          <button aria-pressed="true" data-filter="all">全部</button>
+          <button aria-pressed="false" data-filter="keep">要 <kbd>P</kbd></button>
+          <button aria-pressed="false" data-filter="maybe">待定 <kbd>U</kbd></button>
+          <button aria-pressed="false" data-filter="reject">不要 <kbd>X</kbd></button>
+          <button aria-pressed="false" data-filter="raw">仅 RAW</button>
+        </div>
+        <label class="flex small"><input id="pickerSubfolders" type="checkbox" checked>含子文件夹</label>
+        <span class="grow"></span>
+        <button class="outline" id="pickerSelectAll">全选本目录</button>
+        <button class="outline" id="pickerInvert">反选本目录</button>
+        <button class="outline" id="pickerClearFolder">取消本目录</button>
+      </div>
+      <div class="picker-grid" id="pickerGrid"></div>
+      <div class="picker-foot">
+        <div class="flex">
+          <button class="outline" id="pickerPrev">上一页</button>
+          <small id="pickerPageInfo">第 1 / 1 页</small>
+          <button class="outline" id="pickerNext">下一页</button>
+          <small class="dim">快捷键：方向键移焦 · P/1 要 · X/2 不要 · U/3 待定 · 空格大图</small>
+        </div>
+        <button class="primary" id="pickerConfirm">确认仅导入已选 0 张</button>
+      </div>
+    </section>
+  </div>
+  <div id="lightbox" hidden>
+    <img id="lbImg" alt="高清预览">
+    <div class="lb-bar">
+      <div class="flex"><b id="lbName"></b><span class="pill" id="lbState"></span></div>
+      <div class="flex">
+        <button class="outline" id="lbKeep">要 <kbd>P</kbd></button>
+        <button class="outline" id="lbMaybe">待定 <kbd>U</kbd></button>
+        <button class="outline" id="lbReject">不要 <kbd>X</kbd></button>
+        <button class="outline" id="lbPrev">← 上一张</button>
+        <button class="outline" id="lbNext">下一张 →</button>
+        <button class="primary" id="lbClose">关闭大图 <kbd>Space</kbd></button>
+      </div>
+    </div>
+  </div>
+</dialog>
 <dialog id="settingsDialog" aria-labelledby="settingsTitle">
   <div class="line"><h2 id="settingsTitle">设置</h2><button id="settingsClose">关闭 <kbd>Esc</kbd></button></div>
   <div class="results">
@@ -353,6 +467,9 @@ const value = id => $(id).value.trim();
 const rows = () => Array.from($("models").children);
 const selected = id => Array.from($(id).querySelectorAll('[aria-pressed="true"]'), b=>b.dataset.value);
 let cfg, existing = false, busy = false, active = null, serial = 0, autoOutput = "";
+let pickerSession = null, pickerMarks = new Map(), pickerAppliedIds = null;
+let pickerFolder = "", pickerFilterMode = "all", pickerPageNum = 1, pickerPageData = null, pickerFocusIdx = 0;
+let progressTimer = null;
 function newShootId() {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return "shoot_"+Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
@@ -365,6 +482,40 @@ function suggestOutputDir() {
   const suffix = (value("shootId") || newShootId()).replace(/^shoot_/,"").slice(0,8);
   autoOutput = src+"_ofaf_"+suffix;
   $("outputDir").value = autoOutput;
+  $("autoSubdir").checked = false;
+  updateOutputPreview();
+}
+function updateOutputPreview() {
+  const out = value("outputDir").replace(/[\\/]+$/,"");
+  const sid = value("shootId");
+  const sub = !!$("autoSubdir").checked;
+  const el = $("outputPreview");
+  if (!out || !sub || !sid) {
+    el.hidden = true;
+    return;
+  }
+  const sep = out.includes("\\") ? "\\" : "/";
+  el.textContent = `实际写入独立子目录：${out}${sep}batch_${sid}`;
+  el.hidden = false;
+}
+function clearPickerSelection(resetSession=false) {
+  pickerAppliedIds = null;
+  if (resetSession) {
+    pickerSession = null;
+    pickerMarks.clear();
+  }
+  $("pickChip").hidden = true;
+  $("clearPick").hidden = true;
+}
+function updatePickChip() {
+  if (!pickerAppliedIds || !pickerSession) {
+    $("pickChip").hidden = true;
+    $("clearPick").hidden = true;
+    return;
+  }
+  $("pickChip").textContent = `仅导入已选 ${pickerAppliedIds.length} / ${pickerSession.total_count} 张`;
+  $("pickChip").hidden = false;
+  $("clearPick").hidden = false;
 }
 
 function node(tag, text, cls) {
@@ -465,10 +616,17 @@ function update() {
   $("tierStatus").textContent = tier==="L2_public_scrubbed" ? "当前 L2" : "当前 L1";
   $("tierStatus").className = tier==="L2_public_scrubbed" ? "warning small" : "small";
   $("add").disabled = rows().length + Number(!!value("qc"))>=8;
+  $("openPicker").disabled = busy || !cfg || !value("inputDir");
+  updateOutputPreview();
+  updatePickChip();
   const reason = missing();
   $("run").disabled = busy || !!reason;
   $("run").title = reason;
-  if (!busy && cfg) status(reason || (existing ? "准备打开已有批次" : "准备脱敏入库 · 原片保持不变"));
+  if (!busy && cfg) {
+    const scopeHint = pickerAppliedIds ? `准备脱敏入库（仅导出已选 ${pickerAppliedIds.length} 张 · 原片保持不变）`
+      : "准备脱敏入库 · 原片保持不变";
+    status(reason || (existing ? "准备打开已有批次" : scopeHint));
+  }
 }
 function mode(open) {
   existing = open;
@@ -495,9 +653,24 @@ for (const b of $("sample").children) b.onclick = () => {
 $("inputDir").oninput = () => {
   ++serial;
   $("scanResult").hidden = true;
+  clearPickerSelection(true);
   if (!value("shootId")) $("shootId").value = newShootId();
   suggestOutputDir();
 };
+$("outputDir").onchange = async () => {
+  const out = value("outputDir");
+  if (!out || out===autoOutput) return;
+  try {
+    const info = await api("inspect-folder",{path:out});
+    if (info.is_dir && info.is_nonempty && !$("autoSubdir").checked) {
+      $("autoSubdir").checked = true;
+      updateOutputPreview();
+      status("检测到输出目录已有文件，已自动启用独立子目录 batch_"+value("shootId")+" 防止覆盖。","ok");
+    }
+  } catch { /* Non-existent path will be created fresh. */ }
+};
+$("autoSubdir").onchange = () => update();
+$("clearPick").onclick = () => { clearPickerSelection(false); update(); };
 $("labelFormat").onchange = () => {
   const format = value("labelFormat"), file = format==="coco";
   $("labelRow").hidden = !format;
@@ -604,24 +777,66 @@ function payload() {
                 qc_hints:value("qc") || null};
   if (existing) return {...body,manifest_path:value("manifest"),images_dir:value("imagesDir") || null};
   const sample_type = selected("sample")[0], format = value("labelFormat");
-  return {...body,input_dir:value("inputDir"),output_dir:value("outputDir"),shoot_id:value("shootId"),
+  const wVal = Number(value("workers"));
+  const req = {...body,input_dir:value("inputDir"),output_dir:value("outputDir"),shoot_id:value("shootId"),
     consent_tier:selected("tiers")[0],sample_type,neg_category:sample_type==="positive" ? null : selected("negatives")[0],
     scene_tags:selected("scenes"),style_tags:selected("styles"),include_raw:$("includeRaw").checked,
     max_edge:Number(value("maxEdge")),raw_min_long_edge:cfg.default_raw_min_long_edge,
+    auto_subdir:!!$("autoSubdir").checked,
     with_labels_path:format ? value("labels") : null,label_format:format || null,
     classes_path:format==="yolo" ? value("classes") || null : null,labels_oriented_as:value("orientation"),open_studio:true};
+  if (Number.isInteger(wVal) && wVal>=1 && wVal<=32) req.workers = wVal;
+  if (pickerAppliedIds && pickerSession) {
+    req.picker_session_id = pickerSession.session_id;
+    req.selected_item_ids = pickerAppliedIds;
+  }
+  return req;
 }
-function lock(value) {
-  busy = value;
-  $("work").inert = $("mode").inert = value;
-  $("settings").disabled = $("exit").disabled = value;
-  $("run").disabled = value || !!missing();
+function lock(locked) {
+  busy = locked;
+  $("work").inert = $("mode").inert = locked;
+  $("settings").disabled = $("exit").disabled = locked;
+  $("openPicker").disabled = locked || !cfg || !value("inputDir");
+  $("run").disabled = locked || !!missing();
 }
+function stopProgressPoll() {
+  if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  $("progressWrap").hidden = true;
+  $("cancelRun").hidden = true;
+  $("cancelRun").disabled = false;
+}
+function startProgressPoll() {
+  stopProgressPoll();
+  $("progressWrap").hidden = false;
+  $("cancelRun").hidden = false;
+  if ($("progressFill").style) $("progressFill").style.width = "0%";
+  $("progressText").textContent = "准备开始…";
+  progressTimer = setInterval(async () => {
+    try {
+      const st = await api("ingest-status");
+      if (!st.active) return;
+      const pct = st.total ? Math.min(100,Math.round(st.done*100/st.total)) : 0;
+      if ($("progressFill").style) $("progressFill").style.width = pct+"%";
+      const speed = st.rate_per_sec>0 ? ` · ${st.rate_per_sec} 张/秒` : "";
+      const eta = st.eta_sec>0 ? ` · 约剩 ${Math.ceil(st.eta_sec)} 秒` : "";
+      $("progressText").textContent = `${st.done}/${st.total || "?"} (${pct}%)${speed}${eta}`;
+    } catch { /* ignore transient poll errors */ }
+  }, 280);
+}
+$("cancelRun").onclick = async () => {
+  $("cancelRun").disabled = true;
+  try {
+    const res = await api("ingest-cancel",{});
+    status(res.message || "正在取消入库…","warning");
+  } catch (e) { status(e.message,"warning"); }
+};
 $("run").onclick = async () => {
   if (busy || missing()) return;
   if (active && !confirm("启动新批次将关闭当前工作台并清除打码撤销记录。请先在工作台保存。继续吗？")) return;
+  $("nextStep").hidden = true;
   lock(true);
-  status(existing ? "正在载入清单和对照层…" : "正在转正、清除元数据并写入脱敏副本，请保留此窗口…");
+  status(existing ? "正在载入清单和对照层…" : "正在多线程转正、清除元数据并写入脱敏副本，请保留此窗口…");
+  if (!existing) startProgressPoll();
   try {
     const data = await api(existing ? "open-studio" : "ingest-and-open",payload());
     const r = data.ingest_result;
@@ -629,18 +844,266 @@ $("run").onclick = async () => {
     if (r) {
       $("shootId").value = newShootId();
       if (value("outputDir")===autoOutput) suggestOutputDir();
+      clearPickerSelection(false);
       update();
       const warning = r.raw_warnings.length ? " · 黑白 RAW 预览 "+r.raw_warnings.length+" 张，请复核" : "";
-      status("已入库 "+r.ingested_count+" 张 · RAW "+r.raw_extracted_count+" · 拦截 "+r.rejected.length+
-        " · 重复 "+r.duplicates_skipped.length+warning, warning ? "warning" : "ok");
+      status("第 1 步完成：已脱敏导出 "+r.ingested_count+" 张（"+(r.workers_used || 1)+" 线程） · RAW "+
+        r.raw_extracted_count+" · 拦截 "+r.rejected.length+" · 重复 "+r.duplicates_skipped.length+warning,
+        warning ? "warning" : "ok");
+      $("nextStep").textContent =
+        `当前仅完成脱敏导出（目录：${r.output_dir}，含 images/ 与 raw_manifest.jsonl），尚未标注也未生成 .tar。`+
+        `下一步请在工作台完成标框或审核，点右上角「打包提交」后，.tar 交付包会生成在同一目录。`;
+      $("nextStep").hidden = false;
     } else status("工作台已启动 · "+data.manifest_path,"ok");
     window.open($("openStudio").href,"_blank","noopener,noreferrer");
   } catch (e) {
     const r = e.result?.ingest_result;
     if (r) { $("manifest").value = r.manifest_path; update(); }
     status(e.message+(r ? " "+r.manifest_path : ""),"error");
-  } finally { lock(false); }
+  } finally {
+    stopProgressPoll();
+    lock(false);
+  }
 };
+/* --- Pre-Ingest In-Place Photo Picker (XnView / Lightroom Import style) --- */
+function pickerKeepIds() {
+  const out = [];
+  for (const [id,st] of pickerMarks.entries()) if (st==="keep") out.push(id);
+  return out.sort((a,b) => a-b);
+}
+function pickerCounts() {
+  let keep = 0, maybe = 0, reject = 0;
+  for (const st of pickerMarks.values()) {
+    if (st==="keep") keep++;
+    else if (st==="maybe") maybe++;
+    else if (st==="reject") reject++;
+  }
+  return {keep,maybe,reject};
+}
+function updatePickerHeader() {
+  if (!pickerSession) return;
+  const {keep,maybe,reject} = pickerCounts();
+  $("pickerStats").textContent = `总计 ${pickerSession.total_count} 张（RAW ${pickerSession.raw_count}） · 要 ${keep} · 待定 ${maybe} · 不要 ${reject}`;
+  $("pickerConfirm").textContent = `确认仅导入已选 ${keep} 张`;
+  $("pickerConfirm").disabled = keep===0;
+}
+function renderPickerTree() {
+  if (!pickerSession) return;
+  const box = $("pickerTree");
+  const keepPerRel = new Map();
+  const folderList = pickerSession.folders || [];
+  const dirMap = pickerSession.item_folder_idx || [];
+  for (const [id,st] of pickerMarks.entries()) {
+    if (st!=="keep") continue;
+    const f = folderList[dirMap[id]];
+    if (!f) continue;
+    let cur = f.rel_dir;
+    while (true) {
+      keepPerRel.set(cur,(keepPerRel.get(cur) || 0)+1);
+      if (!cur) break;
+      const slash = cur.lastIndexOf("/");
+      cur = slash>=0 ? cur.slice(0,slash) : "";
+    }
+  }
+  const frag = document.createDocumentFragment();
+  for (const f of folderList) {
+    const btn = node("button",null,"picker-folder");
+    if (btn.style) btn.style.paddingLeft = (8 + Math.min(f.depth,6)*14)+"px";
+    if (f.rel_dir===pickerFolder) btn.setAttribute("aria-current","true");
+    const label = node("span",(f.depth ? "▸ " : "📁 ")+f.name,"ellipsis grow");
+    const right = node("span",null,"f-cnt");
+    const selN = keepPerRel.get(f.rel_dir) || 0;
+    if (selN) right.append(node("span",String(selN),"f-sel"),`/${f.total_count}`);
+    else right.textContent = String(f.total_count);
+    btn.title = (f.rel_dir || f.name)+` · 已选 ${selN} / 总计 ${f.total_count}（普通 ${f.total_standard} / RAW ${f.total_raw}）`;
+    btn.append(label,right);
+    btn.onclick = () => { pickerFolder = f.rel_dir; pickerPageNum = 1; loadPickerPage(); };
+    frag.append(btn);
+  }
+  box.replaceChildren(frag);
+}
+function visiblePickerItems() {
+  if (!pickerPageData) return [];
+  const items = pickerPageData.items || [];
+  if (pickerFilterMode==="all" || pickerFilterMode==="raw") return items;
+  return items.filter(it => pickerMarks.get(it.id)===pickerFilterMode);
+}
+function stateLabel(st) {
+  return st==="keep" ? "✓ 要" : st==="maybe" ? "? 待定" : st==="reject" ? "✕ 不要" : "";
+}
+function renderPickerGrid() {
+  const grid = $("pickerGrid");
+  const items = visiblePickerItems();
+  if (!items.length) {
+    grid.replaceChildren(node("p","当前筛选条件下没有图片。","dim"));
+    updatePickerHeader();
+    return;
+  }
+  pickerFocusIdx = Math.max(0,Math.min(pickerFocusIdx,items.length-1));
+  const frag = document.createDocumentFragment();
+  items.forEach((it,idx) => {
+    const st = pickerMarks.get(it.id) || "";
+    const card = node("button",null,`p-card ${st}${idx===pickerFocusIdx?" focus":""}`);
+    const img = node("img");
+    img.loading = "lazy";
+    img.alt = it.name;
+    img.src = `/thumbs/picker/${encodeURIComponent(pickerSession.session_id)}/${it.id}?token=${encodeURIComponent(token)}`;
+    card.append(img);
+    if (it.is_raw) card.append(node("span",it.ext.slice(1).toUpperCase(),"p-badge"));
+    if (st) card.append(node("span",stateLabel(st),"p-state "+st));
+    const meta = node("div",null,"p-meta");
+    meta.append(node("span",it.name,"ellipsis grow"));
+    card.append(meta);
+    card.onclick = () => {
+      pickerFocusIdx = idx;
+      const cur = pickerMarks.get(it.id);
+      if (cur==="keep") pickerMarks.delete(it.id);
+      else pickerMarks.set(it.id,"keep");
+      renderPickerGrid();
+    };
+    card.ondblclick = () => { pickerFocusIdx = idx; openLightbox(); };
+    frag.append(card);
+  });
+  grid.replaceChildren(frag);
+  $("pickerPageInfo").textContent = `第 ${pickerPageData.page} / ${pickerPageData.total_pages} 页（本目录 ${pickerPageData.total} 张）`;
+  $("pickerPrev").disabled = pickerPageData.page<=1;
+  $("pickerNext").disabled = pickerPageData.page>=pickerPageData.total_pages;
+  renderPickerTree();
+  updatePickerHeader();
+}
+async function loadPickerPage() {
+  if (!pickerSession) return;
+  const kind = pickerFilterMode==="raw" ? "raw" : "all";
+  pickerPageData = await api("picker/page",{
+    session_id:pickerSession.session_id,
+    folder:pickerFolder,
+    include_subfolders:!!$("pickerSubfolders").checked,
+    kind,
+    page:pickerPageNum,
+    page_size:80,
+  });
+  pickerFocusIdx = 0;
+  renderPickerTree();
+  renderPickerGrid();
+}
+function markFocused(stateValue, advance=true) {
+  const items = visiblePickerItems();
+  if (!items.length) return;
+  const it = items[pickerFocusIdx];
+  if (!it) return;
+  if (stateValue) pickerMarks.set(it.id,stateValue);
+  else pickerMarks.delete(it.id);
+  if (advance && pickerFocusIdx<items.length-1) pickerFocusIdx++;
+  renderPickerGrid();
+  if (!$("lightbox").hidden) updateLightbox();
+}
+function updateLightbox() {
+  const items = visiblePickerItems();
+  const it = items[pickerFocusIdx];
+  if (!it) { $("lightbox").hidden = true; return; }
+  $("lbImg").src = `/thumbs/preview/${encodeURIComponent(pickerSession.session_id)}/${it.id}?token=${encodeURIComponent(token)}`;
+  $("lbName").textContent = `${it.name}${it.is_raw ? " · "+it.ext.slice(1).toUpperCase() : ""}`;
+  $("lbState").textContent = stateLabel(pickerMarks.get(it.id)) || "未标记";
+}
+function openLightbox() {
+  if (!visiblePickerItems().length) return;
+  $("lightbox").hidden = false;
+  updateLightbox();
+}
+$("openPicker").onclick = async () => {
+  const src = value("inputDir");
+  if (!src) return;
+  $("pickerStats").textContent = "正在原地建索引（不复制原片）…";
+  $("pickerGrid").replaceChildren(node("p","正在扫描目录结构，请稍候…","dim"));
+  $("pickerDialog").showModal();
+  try {
+    if (!pickerSession || pickerSession.root_input!==src || pickerSession.include_raw!==$("includeRaw").checked) {
+      const res = await api("picker/index",{path:src,include_raw:true});
+      pickerSession = {...res, root_input:src, include_raw:true};
+      pickerMarks.clear();
+      pickerFolder = "";
+      pickerPageNum = 1;
+      if (res.raw_count && !$("includeRaw").checked) $("includeRaw").checked = true;
+    }
+    await loadPickerPage();
+  } catch (e) {
+    $("pickerGrid").replaceChildren(node("p",e.message,"error"));
+  }
+};
+$("pickerClose").onclick = () => { $("lightbox").hidden = true; $("pickerDialog").close(); };
+$("pickerSubfolders").onchange = () => { pickerPageNum = 1; loadPickerPage(); };
+$("pickerPrev").onclick = () => { if (pickerPageNum>1) { pickerPageNum--; loadPickerPage(); } };
+$("pickerNext").onclick = () => { if (pickerPageData && pickerPageNum<pickerPageData.total_pages) { pickerPageNum++; loadPickerPage(); } };
+for (const b of $("pickerFilter").children) {
+  b.onclick = () => {
+    choose("pickerFilter",b);
+    pickerFilterMode = b.dataset.filter;
+    pickerPageNum = 1;
+    loadPickerPage();
+  };
+}
+$("pickerSelectAll").onclick = () => {
+  if (!pickerPageData) return;
+  for (const id of pickerPageData.matched_ids) pickerMarks.set(id,"keep");
+  renderPickerGrid();
+};
+$("pickerInvert").onclick = () => {
+  if (!pickerPageData) return;
+  for (const id of pickerPageData.matched_ids) {
+    if (pickerMarks.get(id)==="keep") pickerMarks.delete(id);
+    else pickerMarks.set(id,"keep");
+  }
+  renderPickerGrid();
+};
+$("pickerClearFolder").onclick = () => {
+  if (!pickerPageData) return;
+  for (const id of pickerPageData.matched_ids) pickerMarks.delete(id);
+  renderPickerGrid();
+};
+$("pickerClearCache").onclick = async () => {
+  try {
+    const res = await api("picker/clear-cache",{});
+    const mb = (res.freed_bytes/(1024*1024)).toFixed(1);
+    $("pickerStats").textContent = `已清空本机缩略图缓存（${res.removed_files} 个文件，释放 ${mb} MB，原片未受影响）`;
+  } catch (e) { status(e.message,"warning"); }
+};
+$("pickerConfirm").onclick = () => {
+  const ids = pickerKeepIds();
+  if (!ids.length) return;
+  pickerAppliedIds = ids;
+  $("lightbox").hidden = true;
+  $("pickerDialog").close();
+  update();
+};
+$("lbKeep").onclick = () => markFocused("keep",true);
+$("lbMaybe").onclick = () => markFocused("maybe",true);
+$("lbReject").onclick = () => markFocused("reject",true);
+$("lbPrev").onclick = () => { if (pickerFocusIdx>0) { pickerFocusIdx--; renderPickerGrid(); updateLightbox(); } };
+$("lbNext").onclick = () => { const n = visiblePickerItems().length; if (pickerFocusIdx<n-1) { pickerFocusIdx++; renderPickerGrid(); updateLightbox(); } };
+$("lbClose").onclick = () => { $("lightbox").hidden = true; };
+window.addEventListener("keydown",e => {
+  if (!$("pickerDialog").open) return;
+  const k = e.key.toLowerCase();
+  if (k==="escape") {
+    if (!$("lightbox").hidden) { e.preventDefault(); $("lightbox").hidden = true; }
+    return;
+  }
+  if (e.key===" ") {
+    e.preventDefault();
+    if ($("lightbox").hidden) openLightbox();
+    else $("lightbox").hidden = true;
+    return;
+  }
+  const items = visiblePickerItems();
+  if (!items.length) return;
+  if (e.key==="ArrowRight") { e.preventDefault(); pickerFocusIdx = Math.min(items.length-1,pickerFocusIdx+1); renderPickerGrid(); if (!$("lightbox").hidden) updateLightbox(); }
+  else if (e.key==="ArrowLeft") { e.preventDefault(); pickerFocusIdx = Math.max(0,pickerFocusIdx-1); renderPickerGrid(); if (!$("lightbox").hidden) updateLightbox(); }
+  else if (e.key==="ArrowDown") { e.preventDefault(); pickerFocusIdx = Math.min(items.length-1,pickerFocusIdx+4); renderPickerGrid(); if (!$("lightbox").hidden) updateLightbox(); }
+  else if (e.key==="ArrowUp") { e.preventDefault(); pickerFocusIdx = Math.max(0,pickerFocusIdx-4); renderPickerGrid(); if (!$("lightbox").hidden) updateLightbox(); }
+  else if (k==="p" || k==="1") { e.preventDefault(); markFocused("keep",true); }
+  else if (k==="x" || k==="2") { e.preventDefault(); markFocused("reject",true); }
+  else if (k==="u" || k==="3") { e.preventDefault(); markFocused("maybe",true); }
+});
 $("exit").onclick = async () => {
   if (!confirm("将关闭启动器和当前工作台。请先保存标注，关闭后无法撤销打码。确认退出？")) return;
   lock(true);
@@ -659,7 +1122,8 @@ async function start() {
     if (defaultScene) defaultScene.setAttribute("aria-pressed","true");
     if (!value("shootId")) $("shootId").value = newShootId();
     renderPreset(preset==="kiger");
-    $("maxEdge").value = cfg.default_max_edge;
+    $("maxEdge").value = String(cfg.default_max_edge);
+    if (cfg.default_workers) $("workers").value = String(cfg.default_workers);
     $("rawNote").title = cfg.raw_extensions.join(" · ");
     if (!cfg.native_picker_available) $("inputDir").placeholder = "系统选择框不可用，请粘贴本机目录";
     studio(cfg.studio_url);

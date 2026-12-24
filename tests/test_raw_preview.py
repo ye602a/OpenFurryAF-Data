@@ -14,7 +14,7 @@ from openfurryaf_data.contracts import read_jsonl
 from openfurryaf_data.errors import ConsentError, ImageIntegrityError, SchemaValidationError
 from openfurryaf_data.ingest import ingest_shoot
 from openfurryaf_data.linter import lint_manifest
-from openfurryaf_data.raw_preview import extract_raw_preview
+from openfurryaf_data.raw_preview import extract_fast_thumbnail, extract_raw_preview
 
 
 def jpeg(size=(1600, 1066), *, orientation=None, monochrome=False, progressive=False):
@@ -239,3 +239,33 @@ class RawPreviewTests(unittest.TestCase):
                 self.assertEqual(record["annotations"][0]["bbox_xyxy"], [.375, .125, .75, .5])
                 report = lint_manifest(manifest, images_dir=Path(result["images_dir"]))
                 self.assertTrue(report["ok"], report["errors"])
+
+    def test_parallel_workers_deterministic_file_list_and_fast_thumbnail(self):
+        for idx, color in enumerate(("red", "green", "blue", "yellow"), 1):
+            img = Image.new("RGB", (1800, 1200), color)
+            buf = BytesIO()
+            img.save(buf, "JPEG", quality=88)
+            (self.src / f"shot_{idx:02d}.NEF").write_bytes(tiff(buf.getvalue(), orientation=6, thumbnail=jpeg((320, 214))))
+        out_w1 = self.root / "out_w1"
+        out_w4 = self.root / "out_w4"
+        r1 = ingest_shoot(self.src, out_w1, shoot_id="shoot_par001", consent_tier="L1_dual_consent",
+                          scene_tags=["outdoor_natural"], include_raw=True, workers=1)
+        r4 = ingest_shoot(self.src, out_w4, shoot_id="shoot_par001", consent_tier="L1_dual_consent",
+                          scene_tags=["outdoor_natural"], include_raw=True, workers=4)
+        self.assertEqual(r1["ingested_count"], 4)
+        self.assertEqual(r1["manifest_sha256"], r4["manifest_sha256"])
+        self.assertEqual((out_w1 / "SHA256SUMS").read_bytes(), (out_w4 / "SHA256SUMS").read_bytes())
+
+        # Selected subset via selected_files only ingests chosen files
+        out_sub = self.root / "out_sub"
+        r_sub = ingest_shoot(self.src, out_sub, shoot_id="shoot_sub001", consent_tier="L1_dual_consent",
+                             scene_tags=["outdoor_natural"], include_raw=True, workers=2,
+                             selected_files=[Path("shot_02.NEF"), Path("shot_04.NEF")])
+        self.assertEqual(r_sub["ingested_count"], 2)
+        self.assertEqual(r_sub["raw_extracted_count"], 2)
+
+        # Fast 360px thumbnail honors IFD0 orientation=6 (portrait) without full RAW scan
+        thumb_bytes = extract_fast_thumbnail(self.src / "shot_01.NEF", max_edge=360)
+        with Image.open(BytesIO(thumb_bytes)) as th:
+            self.assertLessEqual(max(th.size), 360)
+            self.assertGreater(th.height, th.width)

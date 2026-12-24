@@ -385,3 +385,67 @@ for(const [group,values] of [["tiers",["L1_dual_consent","L2_public_scrubbed"]],
                 for script in scripts:
                     result = subprocess.run([node, "--check"], input=script, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_picker_index_pages_thumbs_cache_auto_subdir_and_selected_ingest(self):
+        sub_a = self.source / "day1_stage"
+        sub_b = self.source / "day2_outdoor"
+        sub_a.mkdir()
+        sub_b.mkdir()
+        for name, color in (("a1.jpg", "red"), ("a2.jpg", "green")):
+            Image.new("RGB", (900, 600), color).save(sub_a / name, "JPEG", quality=90)
+        Image.new("RGB", (800, 1000), "blue").save(sub_b / "b1.jpg", "JPEG", quality=90)
+
+        cache_dir = self.root / "local_thumb_cache"
+        self.server._thumb_cache_dir = cache_dir
+
+        idx = self.api("picker/index", {"path": str(self.source), "include_raw": True})
+        self.assertEqual(idx["total_count"], 4)
+        self.assertEqual(len(idx["item_folder_idx"]), 4)
+        sid = idx["session_id"]
+
+        page_a = self.api("picker/page", {"session_id": sid, "folder": "day1_stage", "page": 1, "page_size": 10})
+        self.assertEqual(page_a["total"], 2)
+        self.assertEqual(len(page_a["matched_ids"]), 2)
+        picked_ids = [page_a["items"][0]["id"], page_a["items"][1]["id"]]
+
+        # Thumbnail requires token and populates isolated local cache (outside batch dir)
+        self.assertEqual(request(self.port, f"/thumbs/picker/{sid}/{picked_ids[0]}")[0], 401)
+        code, meta, jpg = request(self.port, f"/thumbs/picker/{sid}/{picked_ids[0]}?token={self.server.token}")
+        self.assertEqual(code, 200)
+        self.assertEqual(meta["Content-Type"], "image/jpeg")
+        with Image.open(io.BytesIO(jpg)) as th:
+            self.assertLessEqual(max(th.size), 360)
+        self.assertTrue(list(cache_dir.rglob("*.jpg")))
+
+        # Preview endpoint returns higher-res preview
+        code_p, _, jpg_p = request(self.port, f"/thumbs/preview/{sid}/{picked_ids[0]}?token={self.server.token}")
+        self.assertEqual(code_p, 200)
+        self.assertGreaterEqual(len(jpg_p), 500)
+
+        # Clear cache leaves originals untouched
+        cleared = self.api("picker/clear-cache", {})
+        self.assertGreaterEqual(cleared["removed_files"], 1)
+        self.assertTrue((sub_a / "a1.jpg").is_file())
+
+        # Non-empty parent folder works seamlessly with auto_subdir=True and selected_item_ids
+        parent_out = self.root / "existing_parent"
+        parent_out.mkdir()
+        (parent_out / "keep_old.txt").write_text("existing", encoding="utf-8")
+        res = self.api("ingest-and-open", dict(
+            self.data,
+            output_dir=str(parent_out),
+            shoot_id="shoot_pick01",
+            auto_subdir=True,
+            workers=2,
+            picker_session_id=sid,
+            selected_item_ids=picked_ids,
+            open_studio=False,
+        ))
+        self.assertEqual(res["ingest_result"]["ingested_count"], 2)
+        self.assertTrue((parent_out / "batch_shoot_pick01" / "raw_manifest.jsonl").is_file())
+        self.assertTrue((parent_out / "keep_old.txt").is_file())
+
+        # Idle ingest-status and cancel return clean JSON
+        st = self.api("ingest-status")
+        self.assertFalse(st["active"])
+        self.assertFalse(self.api("ingest-cancel", {})["cancelling"])
