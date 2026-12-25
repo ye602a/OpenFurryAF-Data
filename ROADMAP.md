@@ -41,7 +41,7 @@
 - [x] 本地 `127.0.0.1` 会话令牌 + `Host/Origin` 校验 + 严格 CSP + Windows 提前拒绝排空修复；默认仅打印链接不擅自弹浏览器
 
 ### 5. 视觉资产、边界加固与自动化门禁
-- [x] 6 张项目视觉图（Hero Banner、给毛主一图看懂卡片、三层隔离流水线、旧版四大黄金法则图例、新版 **8 场景统一标注图解基础篇 + 进阶篇**，全部 100% 合成示意零真图且 `EXIF = 0`）
+- [x] 6 张项目视觉图（Hero Banner、给毛主一图看懂卡片、三层隔离流水线、旧版四大黄金法则图例、新版 **8 场景统一标注图解基础篇 + 进阶篇**，仅用于规范示例，全量 `EXIF = 0`）
 - [x] GitHub Actions 双平台 CI（`.github/workflows/ci.yml`）：在干净的 `ubuntu-latest` 与 `windows-latest` 环境自动验证 `pip install .`、`ofaf --help`、普通与 `python -O` 全量单测、AST 零裸 `assert`、纯 LF 换行与 Studio 离线/JS 语法校验
 - [x] PR #1（`@fanhuahrg`）与 PR #2 已合入并发布 `v0.1.0`：覆盖多主体与 30 人合照边界加固（四点矩形、合照集群隔离阈值、`head_eye` 可选跳过仅标 `Body` 的正样本、L2 三态复核）与真实无头 Chrome 逐按钮手感验收
 
