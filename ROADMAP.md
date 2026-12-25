@@ -1,6 +1,6 @@
 # OpenFurryAF-Data 项目进度与路线图
 
-> **更新日期**：2026-12-24 · **当前基线**：已发布 **`v0.3.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.3.0`），提供 **Windows 独立原生桌面版 `OpenFurryAF.exe` / `ofaf desktop`**（无黑框/无浏览器地址栏/原生目录选择器/单窗口切换）、万级原片原地选片、多线程定点 RAW 脱敏、游戏式聚光新手引导与工作台右侧栏重构，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
+> **更新日期**：2026-12-25 · **当前基线**：已发布 **`v0.3.0`**（`https://github.com/ye602a/OpenFurryAF-Data/releases/tag/v0.3.0`），提供 **Windows 独立原生桌面版 `OpenFurryAF.exe` / `ofaf desktop`**（无黑框/无浏览器地址栏/原生目录选择器/单窗口切换）、万级原片原地选片、多线程定点 RAW 脱敏、游戏式聚光新手引导、工作台右侧栏重构与**新版 8 场景统一标注图解 SOP**，Ubuntu + Windows 双平台 CI 全绿，正在推进 **50 张探路包人工复核 → 380 张首期试点（Phase 1）**。
 
 ---
 
@@ -9,7 +9,7 @@
 ### 1. 规范、伦理与治理文档（7 份）
 - [x] [docs/FAQ_for_fursuiters.md](docs/FAQ_for_fursuiters.md)：给毛主与兽圈朋友的 60 秒大白话说明（直面“是否喂 AI 画图 / 认圈名 / 撤回权”质疑）
 - [x] [docs/00_charter_and_roles.md](docs/00_charter_and_roles.md)：共建章程、四条红线与四类角色异步分工
-- [x] [docs/01_annotation_sop.md](docs/01_annotation_sop.md)：跨品牌 `Body(含头) / Head / Eye` 标注规范与 10 大类困难负样本 SOP
+- [x] [docs/01_annotation_sop.md](docs/01_annotation_sop.md)：跨品牌 `Body(含头/含半装) / Head(脸壳去高耳与Kig长假发) / Eye(全尺度统一可见眼片，瞳孔点人工不强制)` 8 场景图解规范与 10 大类困难负样本 SOP
 - [x] [docs/02_consent_and_privacy.md](docs/02_consent_and_privacy.md)：毛主与摄影师授权明白纸（明确合作创作存量路径 + 四不原则 + 随时无条件撤回）、L1/L2/L3 准入红线与 `2048px` 训练级脱敏约定
 - [x] [docs/03_eval_and_ratio_protocol.md](docs/03_eval_and_ratio_protocol.md)：统一评测口径（`PhotoW` / `Zero-FP` / 双边门禁）与双口径桶配比审计规范
 - [x] [docs/04_pilot_playbook.md](docs/04_pilot_playbook.md)：380 张漫展/运动首期试点执行手册
@@ -41,7 +41,7 @@
 - [x] 本地 `127.0.0.1` 会话令牌 + `Host/Origin` 校验 + 严格 CSP + Windows 提前拒绝排空修复；默认仅打印链接不擅自弹浏览器
 
 ### 5. 视觉资产、边界加固与自动化门禁
-- [x] 4 张项目视觉图（Hero Banner、给毛主一图看懂卡片、三层隔离流水线、四大黄金法则实拍图例，全量 `EXIF = 0`）
+- [x] 6 张项目视觉图（Hero Banner、给毛主一图看懂卡片、三层隔离流水线、旧版四大黄金法则图例、新版 **8 场景统一标注图解基础篇 + 进阶篇**，全部 100% 合成示意零真图且 `EXIF = 0`）
 - [x] GitHub Actions 双平台 CI（`.github/workflows/ci.yml`）：在干净的 `ubuntu-latest` 与 `windows-latest` 环境自动验证 `pip install .`、`ofaf --help`、普通与 `python -O` 全量单测、AST 零裸 `assert`、纯 LF 换行与 Studio 离线/JS 语法校验
 - [x] PR #1（`@fanhuahrg`）与 PR #2 已合入并发布 `v0.1.0`：覆盖多主体与 30 人合照边界加固（四点矩形、合照集群隔离阈值、`head_eye` 可选跳过仅标 `Body` 的正样本、L2 三态复核）与真实无头 Chrome 逐按钮手感验收
 
@@ -63,6 +63,7 @@
 ### P2 · Phase 2 规模化与可选增强（试点跑顺后再启动）
 - [ ] **可选标准开源嵌入后端插件**：在可选依赖 `[dedup]` 下接入 Apache-2.0 / MIT 开源视觉编码器（如 DINOv2 / OpenCLIP）提升大规模跨场次聚类精度
 - [ ] **轻量洁净 PC 预标注工具评估**：当纯干净人工复核框累计过 1,000–1,500 张后，评估基于 Apache-2.0 / MIT 标准高分架构（如 RT-DETR v2 / D-FINE / YOLOX）训练本地预标注插件，配合 `ofaf studio` 审核模式提速 3–5×（附 10% 无预标盲抽监控确认偏误）
+- [ ] **可选瞳孔中心自动补齐研究（不增加人工标注负担）**：人工标注维持只画 `Body / Head / Eye` 矩形框；后续探索通过大模型预标或轻量关键点算法自动补齐大眼白偏心瞳孔/深嵌眼网心定位
 
 ---
 
